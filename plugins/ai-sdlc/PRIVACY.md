@@ -25,6 +25,15 @@ The default artifact directory is `docs/sdlc/`. The project can set another `art
   the task's visualization directory or a Git-ignored `_ui/` in the artifact directory.
   The terminal text renderer needs no file. Init instructs the agent to ignore `.sdlc/`
   and the card directory. Existing projects should check their ignore rules.
+- In an SDLC chat, the plugin can ask Codex Desktop to show a side panel once.
+  The local session file records that request. Set `"codex_auto_panel": false` in
+  `sdlc.config.json` for manual opening only. The panel runs a temporary listener on `127.0.0.1`. Its
+  random URL grants read access to a summary of one checkout and session. Treat the URL
+  as private. It can appear in local tool output and browser history. The summary includes
+  project and feature names, stages, check outcomes, a recorded HTTPS PR link, and local
+  plugin readiness. It excludes document contents, approval reasons, session IDs, command
+  lines and logs. A visible tab polls every four seconds. The listener exits after
+  30 minutes without polls. It writes no status files and serves no project files.
 
 ## What enters a conversation or leaves the machine
 
@@ -38,8 +47,10 @@ The client and model provider handle this context under their own data settings.
 The hooks and `sdlc verify` run the project's configured shell commands with the local
 environment. Those commands can read files, write output, use credentials or contact
 external services. Inspect `sdlc.config.json` before enabling a project. `sdlc doctor`
-starts the selected local Codex CLI and reads its effective plugin metadata. It does
-not start a model turn or approve hooks. Repository pushes, PR creation and external
+starts the selected local Codex CLI and reads its effective plugin metadata. The live
+panel repeats this lookup every two minutes while visible and on manual refresh.
+Neither action starts a model turn or approves hooks. Following a PR link contacts the
+code hosting service. Repository pushes, PR creation and external
 review tools can share data with the selected services.
 
 ## Retention and deletion

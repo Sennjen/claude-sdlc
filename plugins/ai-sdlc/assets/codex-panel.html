@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="@@LANG@@">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ai-sdlc · Codex</title>
+<style nonce="@@NONCE@@">
+  :root {
+    color-scheme: light dark;
+    --bg: #fff; --fg: #202124; --muted: #65676f; --line: #e6e7ea; --soft: #f5f6f7;
+    --blue: #205ac5; --bar: #5385e7; --good: #08754f; --warn: #9c5704; --bad: #be362c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1c1e; --fg: #f1f1f3; --muted: #adadb5; --line: #39393d; --soft: #262628;
+      --blue: #94b9ff; --bar: #6597f6; --good: #74d8ad; --warn: #efb668; --bad: #ff918c;
+    }
+  }
+  * { box-sizing: border-box }
+  body { margin: auto; max-width: 760px; padding: 18px clamp(14px, 4vw, 30px);
+         background: var(--bg); color: var(--fg); font: 14px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+         font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+  h1, h2, p, dl, dd, ol { margin: 0 }
+  h1 { font-size: clamp(20px, 5vw, 25px); letter-spacing: -.035em; font-weight: 650; line-height: 1.25 }
+  h2 { font-size: 15px; font-weight: 610; margin-bottom: 10px }
+  section, .group { padding-block: 18px; border-bottom: 1px solid var(--line) }
+  details:first-child { padding-top: 0 }
+  summary, button { cursor: pointer; border-radius: 6px }
+  summary { display: flex; align-items: center; gap: 8px; list-style: none; font-weight: 600 }
+  summary::-webkit-details-marker { display:none }
+  summary::after { content: ''; width: 6px; height: 6px; flex: none; margin: 0 4px 3px 1px;
+                   border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) }
+  details[open] > summary::after { transform: rotate(225deg); margin-block: 3px 0 }
+  summary:hover::after { border-color: var(--fg) }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px }
+  a { color: var(--blue); text-decoration: none }
+  a:hover { text-decoration: underline }
+  small, .note, footer, .meta { font-size: 12px; color: var(--muted); font-weight: 400 }
+  .brand { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; margin-right: auto; font-size: 16px }
+  .logo { width: 26px; flex-shrink: 0 }
+  .meta, .sub, footer { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap }
+  .meta { margin-top: 9px; font-size: 13px }
+  .meta span + span::before { content: '·'; margin-right: 12px }
+  .sub { margin-top: 6px; color: var(--muted) }
+  .sub strong { color: var(--blue); font-weight: 550 }
+  .sub .count { margin-left: auto }
+  .note { margin-top: 10px }
+  .badge { display: inline-flex; gap: 6px; align-items: center; border-radius: 16px;
+           background: color-mix(in srgb, currentColor 10%, transparent); padding: 3px 9px;
+           font-size: 12px; font-weight: 550 }
+  .badge::before, .status::before { display: inline-block; content: ''; width: 6px; height: 6px;
+                                  flex-shrink: 0; vertical-align: 2px; background: currentColor; border-radius: 50% }
+  .status::before { margin-right: 7px }
+  .good { color: var(--good) }
+  .warn { color: var(--warn) }
+  .bad { color: var(--bad) }
+  .muted { color: var(--muted) }
+  ol { margin-top: 19px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 0; list-style: none }
+  li { color: var(--muted); font-size: 12px; font-weight: 500 }
+  li::before, progress { display: block; content: ''; width: 100%; height: 5px;
+                         margin-bottom: 6px; border-radius: 3px; background: var(--line); overflow: hidden }
+  li.complete::before { background: var(--bar) }
+  li[aria-current] { color: var(--blue); font-weight: 650 }
+  li[aria-current]::before { display: none }
+  progress { border: 0; appearance: none; accent-color: var(--bar); background: color-mix(in srgb, var(--bar) 28%, var(--bg)) }
+  progress::-webkit-progress-bar { background: transparent }
+  progress::-webkit-progress-value { background: var(--bar) }
+  progress::-moz-progress-bar { background: var(--bar) }
+  .grid { display: grid; gap: 18px; padding-top: 18px }
+  .grid section { padding-top: 0 }
+  @media (min-width: 590px) {
+    .grid.full { grid-template-columns: 1fr 1.18fr; gap: 28px }
+  }
+  dl { display: grid; gap: 10px }
+  details dl { margin-top: 14px }
+  dl div { display: flex; justify-content: space-between; gap: 12px; align-items: baseline }
+  dd { text-align: right; max-width: 60% }
+  .files dt { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace }
+  .audit { background: var(--soft); border-radius: 12px; padding: 14px; font-size: 13px }
+  .total { color: var(--muted); font-weight: 400; margin-right: auto }
+  footer { margin-block: 10px; font-size: 12px }
+  time { margin-left: auto }
+  button { display: grid; place-items: center; width: 30px; height: 30px; color: inherit; background: none; border: 0 }
+  button:hover { color: var(--fg); background: var(--soft) }
+  @media (max-width: 350px) { .brand small, footer span { display: none } body { font-size: 13px } }
+</style>
+</head>
+<body>
+<template id="logo">
+  <svg class="logo" viewBox="0 0 128 128" aria-hidden="true">
+    <rect width="128" height="128" rx="28" fill="#5b8def"/>
+    <path d="M38 58 L56 76 L90 40" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M26 99h10m12 0h10m12 0h10" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+    <path d="M92 99h10" stroke="#fff" stroke-opacity=".4" stroke-width="10" stroke-linecap="round"/>
+  </svg>
+</template>
+<main aria-live="polite"></main>
+<footer>
+  <span></span><time></time>
+  <button type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6"/></svg></button>
+</footer>
+<script nonce="@@NONCE@@">
+  'use strict';
+  const labels = @@LABELS@@;
+  const t = key => Object.hasOwn(labels, key) ? labels[key] : key;
+  const main = document.querySelector('main');
+  const stamp = document.querySelector('time');
+  const refresh = document.querySelector('button');
+  const title = s => s[0].toUpperCase() + s.slice(1);
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  };
+  function tone(value) {
+    if (['approved', 'open', 'passed', 'ready', 'Trusted', 'Ready', 'Enabled', 'Detected'].includes(value)) return 'good';
+    if (['stale', 'previous change', 'locked', 'Check trust', 'Check setup', 'draft', 'Duplicate'].includes(value)) return 'warn';
+    return ['failed', 'changes'].includes(value) ? 'bad' : 'muted';
+  }
+  function row(list, key, value, status = true) {
+    const line = el('div');
+    line.append(el('dt', '', status ? t(key) : key), el('dd', status ? 'status ' + tone(value) : 'muted', status ? t(value) : value));
+    list.append(line);
+  }
+  function disclosure(id) {
+    const group = el('details', 'group');
+    group.id = id;
+    group.open = !!main.querySelector('#' + id)?.open;
+    return group;
+  }
+  function diagnostics(data) {
+    const client = data.client;
+    const group = disclosure('plugin');
+    const summary = el('summary');
+    const brand = el('span', 'brand', 'ai-sdlc');
+    if (client.version) brand.append(el('small', '', 'v' + client.version));
+    const status = data.project === 'disabled' ? 'Disabled' : data.project !== 'enabled' ? 'Check setup'
+                 : client.status === 'Ready' ? 'Enabled' : client.status;
+    summary.append(document.querySelector('#logo').content.cloneNode(true), brand, el('span', 'badge ' + tone(status), t(status)));
+    group.append(summary);
+    const meta = el('div', 'meta');
+    const audit = el('dl', 'audit');
+    row(audit, t('Project'), data.name, false);
+    row(audit, 'Local Codex', client.status);
+    if (data.project === 'enabled') row(audit, 'SDLC session', data.session ? 'Detected' : 'No session');
+    if (client.hooks) {
+      const ready = Object.values(client.hooks).filter(value => value === 'Trusted').length;
+      meta.append(el('span', '', t('Hooks') + ' ' + ready + '/' + Object.keys(client.hooks).length),
+                  el('span', '', t('Skills') + ' ' + client.skills.join('/')));
+      for (const [event, value] of Object.entries(client.hooks)) row(audit, event, value);
+    }
+    const note = el('p', 'note', t('These settings do not confirm hook execution in this chat.'));
+    group.append(audit, note);
+    // Keep readiness counts visible even with the diagnostics collapsed.
+    const wrap = el('div');
+    wrap.append(group);
+    if (meta.childElementCount) wrap.append(meta);
+    if (data.project === 'enabled' && !data.session) wrap.append(el('p', 'note warn', t('No session')));
+    if (client.mismatch) wrap.append(el('p', 'note warn', t('Version mismatch')));
+    if (client.errors) wrap.append(el('p', 'note bad', t('Plugin error')));
+    if (['Unknown', 'Check setup'].includes(client.status)) wrap.append(el('p', 'note', t('Inspect the local client with sdlc doctor.')));
+    return wrap;
+  }
+  function feature(data) {
+    const block = el('section');
+    block.append(el('h1', '', data.active || t('No active feature')));
+    if (!data.active) {
+      if (data.others.length) block.append(el('p', 'note', t('Choose a feature in chat') + ' · sdlc feature <slug>'));
+      return block;
+    }
+    const sub = el('div', 'sub');
+    const {done, total} = data.progress;
+    sub.append(el('strong', '', t(title(data.stage))));
+    if (data.pr) {
+      const link = el('a', '', 'PR #' + data.pr.split('/').pop() + ' ↗');
+      link.href = data.pr;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      sub.append(link);
+    }
+    if (total) sub.append(el('span', 'count', done + '/' + total + ' ' + t('steps')));
+    const stages = el('ol');
+    stages.setAttribute('aria-label', t('Stage'));
+    for (const stage of ['intent', 'spec', 'plan', 'build']) {
+      const item = el('li', '', title(stage));
+      if (stage === data.stage) {
+        item.setAttribute('aria-current', 'step');
+        const bar = el('progress');
+        bar.setAttribute('aria-label', t('Plan progress'));
+        bar.max = stage === 'build' && total ? total : 1;
+        bar.value = stage === 'build' ? done : 0;
+        item.prepend(bar);
+      } else if (['approved', 'skipped'].includes(data.stages[stage])) {
+        item.className = 'complete';
+      }
+      stages.append(item);
+    }
+    block.append(sub, stages);
+    return block;
+  }
+  function checklist(data) {
+    const grid = el('div', data.active ? 'grid full' : 'grid');
+    function list(heading, cls) {
+      const section = el('section', cls);
+      const dl = el('dl');
+      section.append(el('h2', '', t(heading)), dl);
+      grid.append(section);
+      return dl;
+    }
+    if (data.active) {
+      const files = list('Documents', 'files');
+      for (const [name, value] of Object.entries(data.stages)) row(files, name + '.md', value);
+    }
+    const checks = list('Checks', 'checks');
+    row(checks, 'Code changes', data.gate);
+    row(checks, 'Tests', data.locked ? 'locked' : 'unlocked');
+    row(checks, 'Verification', data.verify);
+    if (data.design) row(checks, 'Design review', data.design);
+    if (data.active) {
+      row(checks, 'Review', data.review);
+      row(checks, 'Security', data.security);
+    }
+    if (data.fast) checks.after(el('p', 'note warn', t('Fast-track is active.')));
+    return grid;
+  }
+  function render(data) {
+    const content = document.createDocumentFragment();
+    content.append(diagnostics(data));
+    if (data.project === 'enabled') {
+      content.append(feature(data), checklist(data));
+      if (data.others.length) {
+        const group = disclosure('others');
+        const summary = el('summary', '', t(data.active ? 'Other features' : 'Open features'));
+        summary.append(el('span', 'total', data.others.length));
+        const list = el('dl');
+        for (const [slug, stage] of data.others) row(list, slug, t(title(stage)), false);
+        group.append(summary, list);
+        if (!data.active) group.open = true;
+        content.append(group);
+      }
+    } else {
+      const reason = {disabled: 'Not enabled', invalid: 'Invalid sdlc.config.json', unavailable: 'Cannot read project state'};
+      const section = el('section');
+      section.append(el('h1', '', data.name), el('p', 'sub', 'SDLC · ' + t(reason[data.project])));
+      if (data.project === 'disabled') section.append(el('p', 'note', t('Initialize the workflow in this repository.') + ' $ai-sdlc:init'));
+      content.append(section);
+    }
+    const focused = document.activeElement.closest('details')?.id;
+    main.replaceChildren(content);
+    if (focused) document.getElementById(focused)?.querySelector('summary').focus({preventScroll: true});
+    document.title = (data.active || data.name) + ' · ai-sdlc';
+  }
+  let previous, timer, busy = false;
+  async function update(manual = false) {
+    clearTimeout(timer);
+    if (busy || document.hidden) return;
+    busy = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    try {
+      const response = await fetch('state', {headers: {'X-SDLC-Panel': manual ? 'refresh' : '1'},
+        cache: 'no-store', signal: controller.signal});
+      if (!response.ok) throw Error();
+      const text = await response.text();
+      if (text !== previous) render(JSON.parse(text));
+      previous = text;
+      stamp.textContent = t('Updated') + ' ' + new Date().toLocaleTimeString(document.documentElement.lang);
+    } catch {
+      previous = null;
+      main.replaceChildren(el('h1', 'warn', t('Disconnected')), el('p', 'note', t('Reopen the SDLC panel in Codex.')));
+      document.title = t('Disconnected') + ' · ai-sdlc';
+    } finally {
+      clearTimeout(timeout);
+      busy = false;
+      if (!document.hidden) timer = setTimeout(update, 4000);
+    }
+  }
+  document.querySelector('footer span').textContent = t('Read only');
+  main.textContent = t('Checking');
+  refresh.title = t('Refresh');
+  refresh.setAttribute('aria-label', t('Refresh'));
+  refresh.addEventListener('click', () => update(true));
+  document.addEventListener('visibilitychange', () => update());
+  update();
+</script>
+</body>
+</html>

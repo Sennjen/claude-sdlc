@@ -147,6 +147,10 @@ def post_tool(data, p):
         sdlc.hook_post_edit(data, p)
     else:
         sdlc.hook_post_tool(data, p)
+    # A new feature can appear in the middle of the first turn.
+    notice = codex_ui.panel_request(p, data, after_tool=True)
+    if notice:
+        emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": notice}})
 
 
 # Codex does not load Claude's agents/ profiles. The review, spec and plan skills give each
@@ -220,11 +224,15 @@ def subagent_stop(data, p):
 def prompt(data, p):
     sid = data.get("session_id")
     line = sdlc.user_line(data.get("prompt"))
-    status, context = sdlc.prompt_result(p, sid, line, codex_ui.resolve_action, codex=True)
+    panel = bool(re.fullmatch(r"(?:sdlc|\$ai-sdlc:status)\s+panel", line, re.I))
+    status, context = sdlc.prompt_result(p, sid, "" if panel else line, codex_ui.resolve_action, codex=True)
     if status:
         context += "\n[SDLC] Show the status only. Do not start or resume implementation."
     card = status or bool(re.match(r"^(sdlc\s+ui\b|\$ai-sdlc:status\b)", line, re.I))
-    context += "\n" + codex_ui.prompt_context(p, sid, card)
+    context += "\n" + codex_ui.prompt_context(p, sid, card and not panel)
+    notice = codex_ui.panel_request(p, data, explicit=panel)
+    if notice:
+        context += "\n" + notice
     emit({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}})
 
 

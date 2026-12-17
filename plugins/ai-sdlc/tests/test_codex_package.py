@@ -37,6 +37,11 @@ class CodexPackageTest(unittest.TestCase):
             self.assertEqual(rendered.returncode, 0, rendered.stdout + rendered.stderr)
             self.assertIn('<button type="button"', rendered.stdout)
             self.assertIn("window.openai.sendFollowUpMessage", rendered.stdout)
+            panel = subprocess.run([str(installed[0]), "panel", "--help"], env=env, cwd=root,
+                                   capture_output=True, text=True, timeout=10)
+            self.assertEqual(panel.returncode, 0, panel.stdout + panel.stderr)
+            self.assertIn("--session", panel.stdout)
+            self.assertTrue((installed[0].parents[1] / "assets/codex-panel.html").is_file())
             skills, hooks, plugin = sdlc_doctor.metadata(
                 "codex", root, env=env, marketplace=root / ".agents/plugins/marketplace.json")
             events = {"preToolUse", "postToolUse", "userPromptSubmit", "subagentStart", "subagentStop", "stop"}

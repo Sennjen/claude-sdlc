@@ -132,6 +132,16 @@ def review_text(review):
     return "not run" if not review else (review["verdict"] if review["current"] else "stale")
 
 
+def verification_text(check):
+    if not check["commands"]:
+        return "not configured"
+    if not check["last"]:
+        return "not run"
+    if not check["last"]["ok"]:
+        return "failed"
+    return "passed" if check["current"] else "previous change"
+
+
 def design_shown(state):
     """Whether the card shows the design review: while a spec or plan waits for approval."""
     return (state["stage"] in sdlc.DESIGN_STAGES and state["stages"][state["stage"]]["sha256"] is not None
@@ -340,12 +350,7 @@ def render_text(p, sid, language):
                                 for stage, info in state["stages"].items()))
     if state["progress"]["total"]:
         lines.append(label("Plan progress") + " {done}/{total}".format(**state["progress"]))
-    last = state["verify"]["last"]
-    check = "not run" if not last else ("passed" if last["ok"] else "failed")
-    if not state["verify"]["commands"]:
-        check = "not configured"
-    elif last and last["ok"] and not state["verify"]["current"]:
-        check = "previous change"
+    check = verification_text(state["verify"])
     for key, value in (("Code changes", state["code_gate"]),
                        ("Tests", "locked" if state["tests_locked"] else "unlocked"),
                        ("Verification", check), ("Review", review_text(state["review"])),
@@ -407,6 +412,44 @@ def resolve_action(p, sid, line):
     return "", ("[SDLC] The user selected `%s` for feature `%s`. Use the ai-sdlc:%s skill%s. "
                 "Follow its existing gates and authorization requirements." %
                 (action_id, target, skill, " with argument `" + argument + "`" if argument else ""))
+
+
+def panel_request(p, data, *, explicit=False, after_tool=False):
+    """Request a view once. Hooks cannot open a host tab or confirm it was shown."""
+    sid = data.get("session_id")
+    if not sid or data.get("agent_id") or data.get("agent_type"):
+        return ""
+    if not explicit:
+        if not p.cfg["codex_auto_panel"]:
+            return ""
+        sess = p.session(sid)
+        if sess.get("codex_panel_requested") or "baseline_base" not in sess:
+            return ""
+        # Post-tool events without a session selection are frequent in empty projects.
+        if after_tool and not sess.get("active"):
+            return ""
+        if not sess.get("fasttrack") and not p.active(sid):
+            if "active" in sess or not any(not p.is_done(f) for f in p.features()):
+                return ""
+    with p.transaction():
+        sess = p.session(sid)
+        if not explicit and sess.get("codex_panel_requested"):
+            return ""
+        if not sess.get("codex_panel_requested"):
+            sess["codex_panel_requested"] = True
+            p.save_session(sid, sess)
+    cli = shlex.quote(os.path.join(sdlc.PLUGIN_ROOT, "bin", "sdlc"))
+    command = cli + " panel --session " + shlex.quote(sid)
+    if explicit:
+        return ("[SDLC panel] Show the read-only live panel only. Follow ai-sdlc:status. Run "
+                + command + " with an early yield. Do not start implementation or approve anything.")
+    return ("[SDLC auto panel] In the main interactive local Codex Desktop chat with open_in_codex, "
+            "open the read-only SDLC panel once alongside the user's task. Skip silently in subagents, "
+            "automations, other clients, if the user declines, or if unavailable or already open. "
+            "Follow ai-sdlc:status for the panel only. Run " + command +
+            " from " + shlex.quote(p.root) + " with an early yield, using --language uk or ru if appropriate. "
+            "Show its private loopback URL via open_in_codex (browser, right). Do not print the URL. "
+            "Continue the original request without waiting for the listener to exit.")
 
 
 def prompt_context(p, sid, card=False):

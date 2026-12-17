@@ -72,39 +72,49 @@ def installed_version(skill):
     return None
 
 
+def assessment(skills, hooks):
+    """Keep the CLI and the local panel on the same readiness criteria."""
+    enabled = {s["name"]: s for s in skills["skills"] if s.get("enabled") and s["name"] in SKILLS}
+    current = json.loads((ROOT / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
+    installed = installed_version(next(iter(enabled.values()), {}))
+    missing = SKILLS.difference(enabled)
+    selected = plugin_hooks(hooks)
+    events = {}
+    for event in sorted(EVENTS):
+        matching = [h for h in selected if h["eventName"] == event]
+        hook = matching[0] if len(matching) == 1 else {}
+        trust = hook.get("trustStatus", "unknown")
+        active = bool(hook.get("enabled"))
+        events[event] = {"count": len(matching), "enabled": active, "trust": trust,
+                         "ready": active and trust in ("trusted", "managed")}
+    errors = [error.get("message", "unknown") for entry in (skills, hooks)
+              for error in entry.get("errors", []) if "ai-sdlc" in str(error)]
+    ready = bool(installed and installed == current and not missing and not errors
+                 and all(item["ready"] for item in events.values()))
+    return {"installed": installed, "current": current, "missing": missing, "events": events,
+            "errors": errors, "ready": ready}
+
+
 def inspect(executable, cwd):
     print("Executable", executable, flush=True)
     version = subprocess.run([executable, "--version"], capture_output=True, check=True,
                              text=True, timeout=8).stdout.strip()
     print("Codex", version, flush=True)
     skills, hooks, _ = metadata(executable, cwd)
-    enabled = {s["name"]: s for s in skills["skills"] if s.get("enabled") and s["name"] in SKILLS}
-    current = json.loads((ROOT / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
-    installed = installed_version(next(iter(enabled.values()), {}))
-    print("Plugin version", installed or "unknown", "(this CLI package %s)" % current)
-    ok = bool(installed and installed == current)
-    print("Enabled skills", "%d/%d" % (len(enabled), len(SKILLS)))
-    missing = SKILLS.difference(enabled)
+    result = assessment(skills, hooks)
+    print("Plugin version", result["installed"] or "unknown", "(this CLI package %s)" % result["current"])
+    missing = result["missing"]
+    print("Enabled skills", "%d/%d" % (len(SKILLS) - len(missing), len(SKILLS)))
     if missing:
         print("Missing or disabled skills", ", ".join(sorted(missing)))
-        ok = False
-    selected = plugin_hooks(hooks)
-    for event in sorted(EVENTS):
-        matching = [h for h in selected if h["eventName"] == event]
-        if len(matching) != 1:
-            ok = False
-            print(event, "expected one hook, found", len(matching))
-            continue
-        hook = matching[0]
-        ready = hook.get("enabled") and hook.get("trustStatus") in ("trusted", "managed")
-        ok = ok and bool(ready)
-        print(event, "enabled" if hook.get("enabled") else "disabled", hook.get("trustStatus", "unknown"))
-    for entry in (skills, hooks):
-        for error in entry.get("errors", []):
-            if "ai-sdlc" in str(error):
-                print("Plugin error", error.get("message", "unknown"))
-                ok = False
-    return ok
+    for event, hook in result["events"].items():
+        if hook["count"] != 1:
+            print(event, "expected one hook, found", hook["count"])
+        else:
+            print(event, "enabled" if hook["enabled"] else "disabled", hook["trust"])
+    for error in result["errors"]:
+        print("Plugin error", error)
+    return result["ready"]
 
 
 def doctor(argv, root, load_config):

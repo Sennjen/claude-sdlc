@@ -78,7 +78,7 @@ sdlc status
 ```
 
 The shell CLI cannot approve stages. Use the absolute `bin/sdlc` and actual `--session ID`
-from `[SDLC CLI]` for `new`, `status`, `state`, `features`, `verify` and `chat`. Omitting the
+from `[SDLC CLI]` for `new`, `status`, `state`, `features`, `verify`, `panel` and `chat`. Omitting the
 session loses chat-specific state. The active feature belongs to the chat in this checkout.
 A single open feature can initialize a new chat. Multiple open features require selection.
 Approvals are shared for a given feature. The test lock is shared across this project.
@@ -110,6 +110,54 @@ on line two. The last line must be exactly `READY FOR HUMAN REVIEW` or `CHANGES 
 Unpaired or stale reports supply no new verdict. Code, relevant documents, approval and
 skip state, repository instructions and review policy participate in freshness checks.
 Keep these inputs stable while reviewers work.
+
+## Live side panel
+
+On the first message with open SDLC work, the trusted `UserPromptSubmit` hook asks
+local Codex Desktop to open a [browser tab beside chat](https://learn.chatgpt.com/docs/browser#arrange-tabs-and-chat).
+If a feature starts during the turn, `PostToolUse` can issue that request instead.
+An empty project stays quiet. Multiple open tasks appear as a list until you select one.
+The hooks return context for Codex. They cannot open a tab themselves. Opening an
+empty conversation before the first turn does not start the panel.
+
+Automatic opening requires a main interactive chat, an available `open_in_codex` tool
+and support for long-running local commands. Codex may skip the request. The session
+records one request, without assuming it succeeded. Closing the tab keeps it closed
+for the rest of that session. Send `sdlc panel` or `$ai-sdlc:status panel` to reopen it.
+Set `"codex_auto_panel": false` in `sdlc.config.json` to use manual opening only.
+This option defaults to true in existing projects. Claude Code uses its own status bar.
+
+The tab follows one checkout and SDLC session. It refreshes the project every four
+seconds while visible. Hide the tab to pause polling. After 30 minutes without a
+status request the listener exits. Ask for the panel again to restart it.
+
+- Expand **ai-sdlc** to inspect the installed version, enabled skills, project session
+  and trust status of all six local hooks. These are configuration checks. Only actual
+  events can establish whether hooks run in a particular chat. The client metadata is
+  refreshed every two minutes. The refresh button requests an earlier check, at most
+  once every ten seconds.
+- The four segments track Intent, Spec, Plan and Build. The checklist shows the code
+  gate, test lock, verification and review freshness. A completed plan or recorded PR
+  does not imply that the current code passed verification or review. The PR link is
+  local evidence of creation. The panel does not query the hosting service.
+- With multiple open features and no selection, use `sdlc feature <slug>` in the chat.
+  The panel follows selections made in that session. Use the chat card for guarded
+  actions. Reading the panel never changes the selected feature or runs checks.
+
+To start the same view from a terminal in the target checkout, use the plugin CLI.
+Replace `ID` with the SDLC session ID from that chat. Omit `--session` for a project
+view without a session verification result.
+
+```bash
+"$SDLC" panel --session ID --language uk
+```
+
+The command selects the bundled macOS ChatGPT CLI when present, then falls back
+to `codex` on PATH. Select an explicit build with `--desktop` or `--codex PATH`.
+Open the printed private URL locally. Keep the process running and use Ctrl+C to
+stop it. The listener binds to a random port on `127.0.0.1` and serves only the panel
+and its read-only status. Do not share the URL or expose the port through a tunnel.
+When a client cannot open local previews, use the status card or terminal output.
 
 ## Interactive status block in chat
 
@@ -164,7 +212,9 @@ The existing `docs/sdlc/`, `.sdlc/`, and approval hashes remain compatible. Befo
 manually merge the [Codex instructions](../plugins/ai-sdlc/skills/init/agents-md-snippet.md)
 into `AGENTS.md`. Fill in the project's actual commands. Remove any older requirement to
 append a card to every reply. Ignore `.sdlc/` and `docs/sdlc/_ui/` in Git, adjusting for
-a custom artifact directory. Version 0.15.0 adds the sixth hook, `SubagentStart`. Refresh
+a custom artifact directory. Version 0.16.0 requests the live panel by default for open
+work. Set `"codex_auto_panel": false` for manual opening. It uses the same six hook
+events as version 0.15.0, which added `SubagentStart`. Refresh
 the installed package, inspect the changed definitions and rerun `doctor`. Older review
 and verification records lack the new input hashes and need a fresh run.
 
@@ -230,9 +280,9 @@ SDLC_CODEX_UI_BROWSER_CHECK=1 python3 -m unittest discover -s plugins/ai-sdlc/te
 ```
 
 This checks exact prompt forwarding, duplicate clicks while pending, rejected requests,
-missing host APIs, and layout at 320px and 736px. It verifies the fragment behavior rather
-than assuming a Markdown directive became a button. The host's real confirmation flow
-still requires a human check in Codex.
+missing host APIs, and layout at 320px and 736px. The panel test edits a disposable
+project and checks automatic stage changes, loss of connectivity and recovery. The
+host's real confirmation flow still requires a human check in Codex.
 
 The optional package test installs the checkout into a temporary profile. It checks all
 nine skills and six Codex hook events and verifies that the new hooks await trust review.

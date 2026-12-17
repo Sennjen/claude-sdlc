@@ -9,5 +9,6 @@
   "gated_command_decision": "ask",
   "protected_branches": ["main", "master", "release/*"],
   "on_hook_error": "deny",
-  "design_review": "advisory"
+  "design_review": "advisory",
+  "codex_auto_panel": true
 }

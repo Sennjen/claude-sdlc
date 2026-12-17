@@ -77,7 +77,10 @@ Each example starts in a project where `/ai-sdlc:init` has run.
 Register the repository's `.agents/plugins/marketplace.json`, install `ai-sdlc@ai-sdlc`, review
 and trust its hooks, then invoke `$ai-sdlc:init` in the target project. Codex uses `AGENTS.md`
 and an inline status block with contextual buttons in chat on clients with inline visualization
-support. Use `$ai-sdlc:status` on request or at decisions. Terminals use
+support. Use `$ai-sdlc:status` on request or at decisions. In local Codex Desktop,
+the hooks ask Codex to show the active workflow and hook readiness beside chat
+once per session. Set `"codex_auto_panel": false` in `sdlc.config.json` for manual
+opening only. Use `sdlc panel` to reopen the view. Terminals use
 `sdlc chat --session ID --text`. Run `bin/sdlc doctor` from the target project, selecting
 `--desktop` or `--codex PATH` as needed. Verify all six hooks after an update.
 Use the session from `[SDLC CLI]` to select features and run `verify --session ID`.

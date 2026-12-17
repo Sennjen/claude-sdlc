@@ -50,4 +50,4 @@ jobs:
           SDLC_CODEX_UI_BROWSER_CHECK: '1'
         run: |
           command -v codex
-          python3 -m unittest -v test_codex_package test_chat_ui.ChatUiTest.test_real_browser_buttons_send_exact_requests_and_handle_errors
+          python3 -m unittest -v test_codex_package test_chat_ui.ChatUiTest.test_real_browser_buttons_send_exact_requests_and_handle_errors test_codex_panel.PanelTest.test_live_browser

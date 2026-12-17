@@ -15,13 +15,14 @@ Artifacts live in `docs/sdlc/<feature>/` (intent.md, spec.md, plan.md, progress.
 - Bug fixes: failing test → `sdlc lock-tests` → fix the code, not the test.
 - Repeated mistakes become a concise correction in these instructions.
 - Use the absolute CLI in `[SDLC CLI]` and pass its `--session ID` for `new`, `status`,
-  `features`, `state`, `verify` and `chat`. Run `sdlc verify --session ID` before handover.
+  `features`, `state`, `verify`, `panel` and `chat`. Run `sdlc verify --session ID` before handover.
 - If the context is missing, report that enforcement is unconfirmed. Check `sdlc doctor`
   in the same client. Do not edit trust. Cloud orchestration has no local command hooks.
 - Give the user a proposed diff for protected files. Leave gated deploys to the user.
 - Reviews and audits report findings by default. Require explicit permission to edit,
   commit, push or publish. Create a draft PR only on request.
 - Keep routine updates short. Use `ai-sdlc:status` on request or at human decisions.
+  Follow `[SDLC auto panel]` once in local Codex Desktop. Use `sdlc panel` to reopen it.
   Use `chat --session ID --text` in terminals. Keep HTML fragments out of Git.
 
 ## Commands

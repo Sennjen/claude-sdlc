@@ -42,6 +42,9 @@ Codex uses `AGENTS.md` and an inline interactive status block in chat
 (`$ai-sdlc:status` or `sdlc status`) on clients with inline visualization support.
 Routine updates stay brief. At decisions and on request, the card offers buttons that
 send guarded messages through chat. Use `sdlc chat --session ID --text` in terminals.
+In local Codex Desktop, the hooks ask Codex to open a [read-only panel](docs/codex.md#live-side-panel)
+once per chat with open SDLC work. It shows hook readiness, stage approvals, plan
+progress, checks, reviews and the recorded PR. Use `sdlc panel` to reopen it.
 Run `/absolute/path/to/claude-sdlc/plugins/ai-sdlc/bin/sdlc doctor` from the target
 project to check the selected CLI, enabled skills, package version and all six hooks.
 Use `--desktop` for the bundled macOS ChatGPT CLI or `--codex PATH` for a specific build.
@@ -63,7 +66,7 @@ This is an independent project, not made or endorsed by Anthropic or OpenAI.
 | Hooks | `hooks/hooks.json` (Claude), `hooks/codex.json` and `scripts/codex.py` (Codex), shared `scripts/sdlc.py` | Deterministic gates when hooks are enabled and trusted |
 | Skills | `plugins/ai-sdlc/skills/*` | Per-stage playbooks and templates, loaded on demand |
 | Agents | `plugins/ai-sdlc/agents/sdlc-design-reviewer.md`, `plugins/ai-sdlc/agents/sdlc-reviewer.md`, `plugins/ai-sdlc/agents/sdlc-security-reviewer.md` | Independent read-only reviewers: of the spec and plan before approval, and of the code and its security for stage 5 |
-| UI | `hooks/ui.tsx` (Claude), `scripts/codex_ui.py`, `assets/codex-status.html`, and the status skill (Codex) | Claude has a band above the prompt. Supported Codex clients embed a status block with progress and guarded action buttons in chat |
+| UI | `hooks/ui.tsx` (Claude), `scripts/codex_ui.py`, `scripts/codex_panel.py` and the status skill (Codex) | Claude has a band above the prompt. Supported Codex clients offer a chat card with guarded buttons and a live read-only side panel |
 | Repository instructions | `AGENTS.md` (Codex), `CLAUDE.md` (Claude), added by init | Short always-on rules for the repository |
 | `sdlc.config.json` | repo root | Opt-in switch plus verify commands. Without it the plugin does nothing |
 
@@ -123,6 +126,7 @@ sdlc unlock tests               allow test edits again
 sdlc feature <slug>             switch the active feature
 sdlc done                       close the active feature once its PR exists
 sdlc status                     show status (Codex embeds an interactive block when supported)
+sdlc panel                      open the live read-only view beside chat (local Codex Desktop)
 ```
 
 ## SDLC bar (Claude Code)
@@ -218,7 +222,7 @@ it did not load; the gates keep working because they are command hooks. In `clau
 draws nothing, so there is no band.
 
 Use the plugin's `bin/sdlc` for `status`, `state`, `features`, `new <slug> [type]`, `chat`,
-`verify`, `doctor`, `template-diff` and `lock-tests`. In Codex, follow `[SDLC CLI]` and pass
+`panel`, `verify`, `doctor`, `template-diff` and `lock-tests`. In Codex, follow `[SDLC CLI]` and pass
 `--session ID` for session-specific commands. The JSON from `state` includes verification
 freshness. `verify --session ID` and `Stop` reuse the same passing result for unchanged
 files and checks. Add `--force` to repeat it. The initial prompt records existing changes

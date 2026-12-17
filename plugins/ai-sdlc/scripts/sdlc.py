@@ -2,7 +2,7 @@
 """AI-native SDLC gatekeeper shared by Claude Code and the Codex adapter.
 
 Hooks (stdin = hook JSON):   sdlc.py hook <prompt|pre-edit|pre-bash|post-edit|post-tool|subagent-stop|stop>
-Agent-safe CLI:              sdlc.py cli <status|state|chat|verify|doctor|new|lock-tests|features|template-diff>
+Agent-safe CLI:              sdlc.py cli <status|state|chat|panel|verify|doctor|new|lock-tests|features|template-diff>
 
 The plugin is inert in any repository that has no sdlc.config.json.
 Stage approvals are recorded only from real user prompts (UserPromptSubmit),
@@ -71,6 +71,8 @@ DEFAULTS = {
     # "advisory": the spec and plan skills have sdlc-design-reviewer read the document before
     # the user approves it, and the SDLC bar offers that review. "off": neither. It gates nothing.
     "design_review": "advisory",
+    # Codex Desktop can request the live view once per interactive SDLC chat.
+    "codex_auto_panel": True,
 }
 
 # --------------------------------------------------------------------------- utils
@@ -1609,7 +1611,6 @@ def hook_post_edit(data, p):
     rel = p.rel(path, data.get("cwd")) if path else None
     if rel and p.classify(rel) in ("code", "test", "protected"):
         p.mark_dirty(data.get("session_id"))
-    sys.exit(0)
 
 
 # Each independent reviewer keeps its own verdict under this key of the feature state.
@@ -1721,7 +1722,6 @@ def hook_post_tool(data, p):
             emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}})
     else:
         record_pr(p, data)
-    sys.exit(0)
 
 
 def hook_subagent_stop(data, p):
@@ -1845,6 +1845,9 @@ def cli(argv):
     if verb == "doctor":
         from sdlc_doctor import doctor
         return doctor(argv[1:], root, load_config)
+    if verb == "panel":
+        from codex_panel import panel
+        return panel(argv[1:])
     if verb == "chat":
         import codex_ui
         return codex_ui.chat(Project(root) if root else None, argv[1:])
@@ -1932,7 +1935,7 @@ def cli(argv):
               % (verb, verb))
         return 1
     print("Usage: sdlc <status|state [--session ID]|chat [--session ID]|features|new <slug> [type]|lock-tests"
-          "|template-diff|verify [--session ID] [--force]|doctor>")
+          "|template-diff|verify [--session ID] [--force]|doctor|panel [--session ID]>")
     return 2
 
 
