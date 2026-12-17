@@ -1,14 +1,17 @@
 """Exercise the inline widget and the optional live panel against disposable checkouts."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
+from datetime import date
 import http.client
 import io
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -84,6 +87,95 @@ class PanelTest(unittest.TestCase):
         other = self.hook("prompt", session_id="second", prompt="continue")
         self.assertIn("chat --session second --widget", other["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(self.snapshot()["stages"]["intent"], "draft")
+
+    @unittest.skipUnless(os.name == "posix", "literal redirection requires a POSIX shell")
+    def test_widget_first_command_is_checked_and_writes_only_a_fresh_snapshot(self):
+        # Multiple open features and no selection keep the code gate closed.
+        for slug in ("feat-a", "feat-b"):
+            self.cli("new", slug, "--session", slug)
+        with tempfile.TemporaryDirectory(prefix="Codex home ") as home, \
+                patch.dict(os.environ, {"CODEX_HOME": home}):
+            folder = Path(home) / "visualizations" / date.today().strftime("%Y/%m/%d") / SID
+            folder.mkdir(parents=True)
+            before = self.snapshot()
+            self.assertIsNone(before["active"])
+            self.assertEqual(before["gate"], "closed")
+            commands = []
+            for prompt in ("Which branch?", "sdlc widget"):
+                context = self.prompt(prompt)
+                command = next((line for line in context.splitlines() if line.startswith("umask ")), "")
+                self.assertTrue(command, "The widget hint needs an executable command with a literal path")
+                self.assertNotIn("$", command)
+                self.assertIn("chat --session " + SID + " --widget", command)
+                targets = sdlc.bash_write_targets(command, self.root)
+                self.assertEqual(len(targets), 1)
+                target = Path(targets[0])
+                self.assertEqual(target.parent, folder)
+                self.assertRegex(target.name, r"^sdlc-widget-[a-f0-9]+\.html$")
+                self.assertFalse(target.exists())
+                reference = context.split("visualize", 1)[1].split("", 1)[0]
+                self.assertEqual(json.loads(reference), {"path": str(target)})
+                self.assertEqual(self.hook("pre-tool", tool_name="exec_command",
+                                           tool_input={"cmd": command, "workdir": self.root}), {})
+                result = subprocess.run(["bash", "-c", command], cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('id="sdlc-widget"', target.read_text())
+                self.assertEqual(target.stat().st_mode & 0o077, 0)
+                commands.append((command, target))
+            self.assertNotEqual(commands[0][1], commands[1][1])
+            # Replaying the same command must not truncate an existing snapshot.
+            command, target = commands[0]
+            target.write_text("unchanged")
+            result = subprocess.run(["bash", "-c", command], cwd=self.root, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(target.read_text(), "unchanged")
+            self.assertEqual(self.snapshot()["gate"], "closed")
+            self.assertIsNone(self.snapshot()["active"])
+
+    @unittest.skipUnless(os.name == "posix", "literal redirection requires a POSIX shell")
+    def test_resumed_thread_uses_its_original_date_for_a_mid_turn_widget(self):
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"CODEX_HOME": home}):
+            folder = Path(home) / "visualizations/2025/10/22" / SID
+            folder.mkdir(parents=True)
+            self.prompt("start")
+            self.cli("new", "feat-a", "--session", SID)
+            result = self.hook("post-tool", tool_name="Bash", tool_input={"command": "git status"},
+                               transcript_path=str(Path(home) / "sessions/2025/10/22/thread.jsonl"))
+            hint = result["hookSpecificOutput"]["additionalContext"]
+            command = next(line for line in hint.splitlines() if line.startswith("umask "))
+            self.assertIn(str(folder) + "/sdlc-widget-", command)
+            self.assertEqual(self.hook("pre-tool", tool_name="Bash", tool_input={"command": command}), {})
+
+    def test_widget_does_not_exempt_dynamic_or_protected_shell_targets(self):
+        cli = shlex.quote(str(test_codex.PLUGIN / "bin/sdlc")) + " chat --session " + SID + " --widget"
+        original = ('widget_dir="/tmp/example"\nwidget_path="$widget_dir/sdlc-$(uuidgen).html"\n'
+                    + cli + ' > "$widget_path" && test -s "$widget_path"')
+        for command in (original, cli + ' > "$unknown"', cli + " > src/app.js", cli + " > AGENTS.md",
+                        cli + " > .sdlc/active", cli + " > docs/sdlc/feat-a/approvals.json",
+                        cli + " > /dev/null && touch src/app.js"):
+            with self.subTest(command=command):
+                result = self.hook("pre-tool", tool_name="exec_command", tool_input={"cmd": command})
+                self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_widget_uses_native_file_creation_without_a_safe_thread_directory(self):
+        self.cli("new", "feat-a")
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"CODEX_HOME": home}):
+            folder = Path(home) / "visualizations" / date.today().strftime("%Y/%m/%d") / SID
+            def check_fallback():
+                hint = self.prompt("continue")
+                self.assertIn("apply_patch", hint)
+                self.assertNotIn("umask ", hint)
+                self.assertNotIn(" > ", hint)
+            check_fallback()
+            self.assertFalse(folder.exists())
+            folder.parent.mkdir(parents=True)
+            folder.symlink_to(self.path("src"), target_is_directory=True)
+            check_fallback()
+            self.assertEqual(list(Path(self.path("src")).glob("sdlc-widget-*.html")), [])
+            with patch.dict(os.environ, {"CODEX_HOME": self.path("src")}):
+                (Path(self.path("src")) / "visualizations" / date.today().strftime("%Y/%m/%d") / SID).mkdir(
+                    parents=True)
+                check_fallback()
 
     def test_new_task_requests_a_widget_after_the_tool_once_even_in_parallel(self):
         self.assertNotIn("[SDLC widget]", self.prompt("start"))

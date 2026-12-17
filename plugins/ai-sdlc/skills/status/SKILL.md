@@ -19,12 +19,19 @@ widgets in subagents, automations, terminals, strict output formats, when the us
 declines, or when already sending a full interactive card. An explicit `sdlc widget`
 or `$ai-sdlc:status widget` asks for the compact snapshot alone.
 
-Run `chat --session ID --widget`. Add `--desktop` for the bundled macOS Codex client
-to include local hook and skill readiness. Save stdout to a new file in the task's
-writable visualization directory and embed it as described below. Keep earlier
-snapshots intact. If inline rendering or the directory is unavailable, give one
-short status line in the user's language. Never open a tab or run a listener for a
-widget. This view has no actions. It cannot change the active feature or authorize work.
+Run `chat --session ID --widget` separately from the user's commands. Add `--desktop`
+for the bundled macOS Codex client. When the hook provides a complete command, check
+that its parent directory is this thread's writable visualization root outside the
+project. Preserve the literal absolute output path, `umask 077` and `set -C`. Put
+language and client flags before `>`. Never construct the target with shell variables,
+command substitutions or a shell-generated filename. Embed the supplied reference
+only after a successful write.
+
+When the hint provides a filename alone, capture the fragment on stdout without
+redirection. Use `apply_patch` to add its exact contents to a new file with that name
+in the thread's supplied visualization root. If the root is missing, mismatched or
+unsafe, use one short status line. Never retry a denied write through another tool.
+Never open a tab or run a listener for a widget. This view cannot authorize work.
 
 ## Live panel in local Codex Desktop
 
@@ -50,8 +57,9 @@ Use `chat --session ID --text` in terminals, when the user requests text or when
 client cannot embed visualizations. Show the resulting text directly. For interactive
 status requests and human decisions in supported Codex clients, use
 `chat --session ID --html`. Keep routine progress brief. Never attach a card to a reviewer's verdict.
-Redirect the literal HTML output into a new `sdlc-status-UNIQUE_ID.html` file in the task's writable
-visualization directory outside the repository. If none is supplied in an enabled project,
+Redirect the HTML output to a new `sdlc-status-UNIQUE_ID.html` file using a literal absolute
+path in the task's writable visualization directory outside the repository. Avoid shell
+variables and substitutions in the path. If none is supplied in an enabled project,
 use `ARTIFACTS_DIR/_ui/` (read `artifacts_dir` from `sdlc.config.json`; default `docs/sdlc`).
 Use that fallback only when Git ignores it. Otherwise use text. Do not save guarded fragments
 among code files: a new code file would expire its own snapshot token. In a disabled project,

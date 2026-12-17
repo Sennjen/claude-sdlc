@@ -1,9 +1,12 @@
 """Read-only status snapshots and guarded human actions for the Codex chat UI."""
 import argparse
+from datetime import date
 import html
 import json
 import os
+from pathlib import Path
 import re
+import secrets
 import shlex
 
 import sdlc
@@ -423,6 +426,54 @@ def resolve_action(p, sid, line):
                 (action_id, target, skill, " with argument `" + argument + "`" if argument else ""))
 
 
+def widget_target(p, data, filename):
+    """Suggest an existing Desktop thread directory. The hook never writes the fragment."""
+    sid = data["session_id"]
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    if os.name != "posix" or not home.is_absolute() or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", sid):
+        return None
+    # A resumed thread can have a different date from today's new conversations.
+    days = [date.today().strftime("%Y/%m/%d")]
+    transcript = data.get("transcript_path")
+    if isinstance(transcript, str):
+        parts = Path(transcript).parent.parts[-3:]
+        day = "/".join(parts)
+        if re.fullmatch(r"[0-9]{4}/[0-9]{2}/[0-9]{2}", day):
+            days.insert(0, day)
+    for day in dict.fromkeys(days):
+        relative = Path("visualizations") / day / sid
+        folder = home / relative
+        target = folder / filename
+        try:
+            if (folder.is_dir() and os.access(folder, os.W_OK | os.X_OK)
+                    and folder.resolve(strict=True) == home.resolve(strict=True) / relative
+                    and p.rel(str(folder)) is None and not os.path.lexists(target)
+                    and not re.search(r"[\x00-\x1f]", str(target))):
+                return str(target)
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return None
+
+
+def widget_output(p, data, cli):
+    """Keep the exact destination visible to PreToolUse. Never ask it to evaluate shell code."""
+    command = cli + " chat --session " + shlex.quote(data["session_id"]) + " --widget"
+    filename = "sdlc-widget-" + secrets.token_hex(10) + ".html"
+    target = widget_target(p, data, filename)
+    options = "Add --language uk or ru as appropriate and --desktop for bundled macOS Codex."
+    if target:
+        command = "umask 077 && set -C && " + command + " > " + shlex.quote(target)
+        reference = json.dumps({"path": target}, ensure_ascii=False, separators=(",", ":"))
+        return ("Check the path against this thread's writable visualization root. If it matches, run "
+                "this command separately, keeping the literal path unchanged. " + options +
+                " Insert flags before >. No shell variables, substitutions, or extra commands.\n" + command +
+                "\nOn success include the following line in the final reply.\nvisualize" + reference + "\n")
+    return ("Run " + command + " alone without shell redirection. " + options +
+            " Use apply_patch to add stdout unchanged as " + filename +
+            " under this thread's supplied writable visualization root outside the repository. "
+            'Embed visualize{"path":"/absolute/path/to/file.html"} on its own line using the actual path. ')
+
+
 def widget_request(p, data, *, mode=None, after_tool=False):
     """Offer one snapshot per eligible turn. A context hint is never a display receipt."""
     sid = data.get("session_id")
@@ -477,12 +528,9 @@ def widget_request(p, data, *, mode=None, after_tool=False):
                     "(SDLC · " + label + "). Refresh it if the task changed.")
     else:
         return ""
-    return ("[SDLC widget] " + intent + " At the end of the task run " + cli + " chat --session " +
-            shlex.quote(sid) + " --widget from " + shlex.quote(p.root) +
-            " (add --language uk or ru as appropriate, --desktop for bundled macOS Codex). "
-            "Save stdout as a new HTML file in this thread's writable visualization directory. "
-            'Embed visualize{"path":"/absolute/path/to/file.html"} on its own line using the actual path. '
-            "Never open a tab or start a listener for this widget. " + fallback)
+    return ("[SDLC widget] " + intent + " Use workdir " + shlex.quote(p.root) + ". " +
+            widget_output(p, data, cli) + "Never open a tab or start a listener. "
+            "If the supplied directory is missing or mismatched, use text. " + fallback)
 
 
 def prompt_context(p, sid, card=False):

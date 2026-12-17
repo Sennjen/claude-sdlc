@@ -133,8 +133,16 @@ Earlier replies retain their snapshots. Checks run by `Stop` appear on the next 
 data from hook trust. Add `--desktop` to query the bundled macOS Codex CLI once for
 plugin version, skills and trusted hooks. Configuration alone cannot prove hook
 execution in this chat. A missing client leaves project data visible.
-The host saves the fragment in the conversation's writable visualization directory.
-Use a short status line when that directory or inline rendering is unavailable.
+For a recognized Desktop thread directory, the hook suggests a single command with a
+fresh absolute filename. Codex checks that the directory matches the writable root for
+this conversation. The shell creates a private file and refuses to overwrite an existing
+snapshot. A literal destination lets `PreToolUse` check the write without evaluating
+shell expressions. Dynamic targets such as `> "$widget_path"` remain subject to the
+same checks as other writes. The hook itself writes no HTML.
+
+For other layouts Codex can capture stdout and add it as a new file with `apply_patch`
+in the supplied visualization root outside the project. If the root is unavailable or
+does not match, use a short status line. Never retry a denied write with another tool.
 
 Set `"codex_auto_panel": false` in `sdlc.config.json` to disable automatic widgets.
 The existing option defaults to true and preserves earlier opt-outs. The automatic
@@ -339,7 +347,8 @@ Use a disposable local repository in the intended client. Do not publish a real 
     and before a separate user approval.
 11. With open work, type an ordinary question directly into a local Desktop chat.
     Check that the reply contains the compact widget and that no browser tab or listener
-    opens. Check a second reply in the same chat, including a session that received a
+    opens. Confirm the first widget write passed `PreToolUse` with no retry. Check
+    a second reply in the same chat, including a session that received a
     0.16.0 panel hint. Record hook delivery and visible rendering separately.
 
 ## Codex behavior scenarios
