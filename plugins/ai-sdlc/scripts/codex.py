@@ -226,7 +226,7 @@ def prompt(data, p):
     line = sdlc.user_line(data.get("prompt"))
     match = re.fullmatch(r"(?:sdlc|\$ai-sdlc:status)\s+(panel|widget)", line, re.I)
     mode = match.group(1).lower() if match else None
-    status, context = sdlc.prompt_result(p, sid, "" if mode else line, codex_ui.resolve_action, codex=True)
+    status, context = sdlc.prompt_result(p, sid, "" if mode else line, codex_ui)
     if status:
         context += "\n[SDLC] Show the status only. Do not start or resume implementation."
     card = not mode and (status or bool(re.match(r"^(sdlc\s+ui\b|\$ai-sdlc:status\b)", line, re.I)))

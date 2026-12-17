@@ -12,6 +12,7 @@ import threading
 import time
 
 import codex_ui
+import codex_worktree
 import sdlc
 import sdlc_doctor as doctor
 
@@ -85,7 +86,7 @@ def project_state(root, sid):
             return text if text in ("ready", "changes", "stale", "not run") else "Unknown"
 
         pr = (state["pr"] or {}).get("url", "")
-        return {
+        result = {
             "project": "enabled",
             "session": bool(sid and "baseline_base" in project.session(sid)),
             "active": active, "stage": state["stage"],
@@ -99,6 +100,12 @@ def project_state(root, sid):
             "others": [[f["slug"], f["stage"]] for f in state["features"]
                        if not f["done"] and f["slug"] != active],
         }
+        preview = codex_worktree.preview(project, active)
+        if preview:
+            # Only the documents and their design review come from the linked
+            # checkout. The client, code gate, lock and verification stay local.
+            result.update(preview, others=[], pr=None, review=None, security=None)
+        return result
     except sdlc.ConfigError:
         return {"project": "invalid"}
     except READ_ERRORS:

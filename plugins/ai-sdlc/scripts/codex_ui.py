@@ -9,12 +9,20 @@ import re
 import secrets
 import shlex
 
+import codex_worktree
 import sdlc
 
 
 # Keep transport prompts in English and localize only visible interface text.
 LABELS = {
     "uk": {
+        "Read-only preview from another worktree": "Лише перегляд з іншої робочої копії",
+        "Feature found in multiple worktrees. Open the intended checkout.":
+            "Задача є в кількох робочих копіях. Відкрийте потрібну копію.",
+        "Feature closed in another worktree.": "Задачу закрито в іншій робочій копії.",
+        "Cannot read documents in another worktree.": "Не вдалося прочитати документи в іншій робочій копії.",
+        "This checkout": "Поточна робоча копія",
+        "Open the feature worktree to continue.": "Щоб продовжити, відкрийте робочу копію задачі.",
         "Not enabled": "Не увімкнено", "No active feature": "Немає активної задачі",
         "Initialize the workflow in this repository.": "Увімкніть SDLC у цьому репозиторії.",
         "Initialize SDLC": "Увімкнути SDLC", "Refresh SDLC": "Оновити стан",
@@ -45,6 +53,13 @@ LABELS = {
             "Запит не підтверджено. Повторіть або введіть цю команду в чаті:",
     },
     "ru": {
+        "Read-only preview from another worktree": "Только просмотр из другой рабочей копии",
+        "Feature found in multiple worktrees. Open the intended checkout.":
+            "Задача есть в нескольких рабочих копиях. Откройте нужную копию.",
+        "Feature closed in another worktree.": "Задача закрыта в другой рабочей копии.",
+        "Cannot read documents in another worktree.": "Не удалось прочитать документы в другой рабочей копии.",
+        "This checkout": "Текущая рабочая копия",
+        "Open the feature worktree to continue.": "Чтобы продолжить, откройте рабочую копию задачи.",
         "Not enabled": "Не включён", "No active feature": "Нет активной задачи",
         "Initialize the workflow in this repository.": "Включите SDLC в этом репозитории.",
         "Initialize SDLC": "Включить SDLC", "Refresh SDLC": "Обновить статус",
@@ -87,6 +102,26 @@ def translate(text, language):
     return text
 
 
+def preview_lines(preview, language="en"):
+    lines = [" · ".join(filter(None, (translate(preview["notice"], language), preview["source"])))]
+    if preview["stage"]:
+        lines.append(" · ".join("%s.md %s" % (key, translate(value, language))
+                                for key, value in preview["stages"].items()))
+        if preview["design"]:
+            lines.append(translate("Design review", language) + " · " + translate(preview["design"], language))
+        lines.append(translate("Open the feature worktree to continue.", language))
+    return lines
+
+
+def preview_context(p, sid):
+    preview = codex_worktree.preview(p, p.active(sid))
+    if not preview:
+        return None
+    stage = preview["stage"]
+    return ("\n".join(preview_lines(preview)) + ("\nStage " + stage.title() + "." if stage else "") +
+            "\nDo not create a duplicate, switch checkouts or apply another checkout's approvals here.")
+
+
 def progress(p, slug):
     if not slug:
         return {"done": 0, "total": 0}
@@ -107,6 +142,9 @@ def view(p, sid):
     """Bind a card to its repository, session, artifacts, code, and test-lock instance."""
     snapshot = sdlc.Snapshot(p)
     state = p.state_dict(sid, snapshot)
+    state["preview"] = codex_worktree.preview(p, state["active"])
+    if state["preview"]:
+        return state, None  # No action token for a cross-checkout preview.
     state["progress"] = progress(p, state["active"])
     sess = p.session(sid) if sid else {}
     base = sess.get("baseline_base") or snapshot.base()
@@ -159,7 +197,7 @@ def actions(state, token, sid):
         result.append({"id": action, "target": target, "label": label,
                        "command": command, "skill": skill,
                        "prompt": "sdlc ui %s %s %s" % (action, target, token)})
-    if not sid:
+    if not sid or state.get("preview"):
         return result
     stage = state["stage"]
     if state["fasttrack"]:
@@ -216,6 +254,8 @@ def render(p, sid=None):
     state, token = view(p, sid)
     title = "**SDLC · %s**" % (state["active"] or "No active feature")
     lines = [title, ""]
+    if state["preview"]:
+        return "\n\n".join([title, *preview_lines(state["preview"]), followup("Refresh SDLC", "sdlc ui refresh")])
     if state["active"]:
         lines.append(" · ".join("%s: %s" % (stage.title(), state["stages"][stage]["state"])
                                 for stage in sdlc.STAGES))
@@ -272,6 +312,11 @@ def render_html(p, sid=None, language="en"):
     else:
         state, token = view(p, sid)
         title = html.escape(state["active"], quote=True) if state["active"] else label("No active feature")
+        offered = actions(state, token, sid)
+        refresh = "sdlc ui refresh"
+        if state["preview"]:
+            content.extend("<div>%s</div>" % html.escape(line) for line in preview_lines(state["preview"], language))
+    if p is not None and not state["preview"]:
         if state["active"]:
             content.append('<div class="sdlc-stages">%s</div>' % "".join(
                 '<span class="viz-badge">%s: %s</span>' %
@@ -319,8 +364,6 @@ def render_html(p, sid=None, language="en"):
         if not sid:
             content.append("<div>%s</div>" % label(
                 "Session context is unavailable. Refresh through trusted Codex hooks to enable actions."))
-        offered = actions(state, token, sid)
-        refresh = "sdlc ui refresh"
 
     controls = [button(action["label"], action["prompt"], primary=index == 0)
                 for index, action in enumerate(offered)]
@@ -348,6 +391,8 @@ def render_text(p, sid, language):
         return "SDLC · %s\n$ai-sdlc:init" % label("Not enabled")
     state, token = view(p, sid)
     lines = ["SDLC · " + (state["active"] or label("No active feature"))]
+    if state["preview"]:
+        return "\n".join(lines + preview_lines(state["preview"], language))
     if state["active"]:
         lines.append(" · ".join("%s %s" % (stage, label(info["state"]))
                                 for stage, info in state["stages"].items()))
@@ -521,11 +566,16 @@ def widget_request(p, data, *, mode=None, after_tool=False):
         intent = ("For this interactive Codex Desktop reply, answer the user first and append one compact "
                   "status widget at the bottom, even for a short reply. Skip for automation, terminals, "
                   "a full SDLC card, a constrained output format or if the user declines.")
-        label = slug + " · " + p.current_stage(slug)[0].title() if slug else "Open features · %d" % count
+        label = slug or "Open features · %d" % count
+        local = slug and os.path.lexists(p.fdir(slug))
+        if local:
+            label += " · " + p.current_stage(slug)[0].title()
         if fast:
             label = (label + " · " if slug else "") + "Fast-track"
         fallback = ("If inline rendering is unavailable, use one localized status line "
                     "(SDLC · " + label + "). Refresh it if the task changed.")
+        if slug and not local:
+            fallback += " Include any read-only worktree notice and its stage from the SDLC context."
     else:
         return ""
     return ("[SDLC widget] " + intent + " Use workdir " + shlex.quote(p.root) + ". " +

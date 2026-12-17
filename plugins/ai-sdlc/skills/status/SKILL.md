@@ -11,6 +11,11 @@ If the hook context is missing, report that enforcement is unconfirmed. Resolve
 Omit `--session` in that case. Never invent IDs, tokens or approval commands.
 Add `--language uk` or `--language ru` for Ukrainian or Russian labels. The default is English.
 
+If the selected feature is in another Git worktree, identify the preview source and
+keep the current checkout's permissions separate. Direct the user to the worktree
+containing the documents for edits or approvals. For multiple matches, ask which
+checkout to use. Never create a duplicate or copy approvals to resolve a mismatch.
+
 ## Compact inline status in Codex Desktop
 
 For `[SDLC widget]` in an interactive Desktop conversation, finish the original task,

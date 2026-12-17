@@ -85,6 +85,23 @@ Approvals are shared for a given feature. The test lock is shared across this pr
 Only a pending spec can be skipped. Use `sdlc skip spec <reason>`. Changing a previously
 approved spec to skipped clears its plan approval.
 
+### One feature in two clients
+
+Open the same Git worktree in both clients to edit or approve the same documents.
+Attaching a worktree to a chat can leave the chat's working directory unchanged.
+Use `git worktree list` to locate the checkout that contains the files. Uncommitted
+documents belong to that checkout.
+
+When the selected feature directory is absent locally, Codex looks for an exact match
+in the same project in registered Git worktrees. A single match with `intent.md`
+produces a read-only preview of its document stages and design review. The branch
+label identifies the source when available. Multiple matches require you to open the
+intended checkout. A local feature directory always takes precedence.
+
+The preview offers no workflow actions. Verification, test locks, code permissions
+and the `sdlc state` command still refer to the current checkout. To continue, open
+the feature worktree as the project in Codex and select `sdlc feature <slug>` there.
+
 ## Verification and reviews
 
 `sdlc verify --session ID` runs the configured checks and shows bounded output. The CLI

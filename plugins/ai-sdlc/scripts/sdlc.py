@@ -396,11 +396,15 @@ class Project(object):
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     # -- status text
-    def status(self, sid=None, verbose=False, codex=False):
+    def status(self, sid=None, verbose=False, codex=False, preview=None):
         lines = []
         slug = self.active(sid)
         sess = self.session(sid) if sid else {}
-        if not slug:
+        if preview:
+            lines.append("[SDLC] Feature `%s`. %s" % (slug, preview))
+            if not sess.get("fasttrack"):
+                lines.append("Code gate CLOSED in this checkout.")
+        elif not slug:
             lines.append("[SDLC] No active feature.")
             if not sess.get("fasttrack"):
                 if len([f for f in self.features() if not self.is_done(f)]) > 1:
@@ -439,7 +443,7 @@ class Project(object):
                          "open, verification still required.")
         if self.tests_locked():
             lines.append("[SDLC] Test files are LOCKED: fix the code, not the tests.")
-        if verbose:
+        if verbose and not preview:
             others = [f for f in self.features() if f != slug]
             if others:
                 lines.append("[SDLC] Other features: " + ", ".join(
@@ -1191,7 +1195,7 @@ def invalidate_after(approvals, stage):
     return later
 
 
-def handle_user_command(p, sid, line, require_shown=False):
+def handle_user_command(p, sid, line, codex=False):
     m = USER_CMD.fullmatch(line)
     if not m:
         return None
@@ -1230,7 +1234,7 @@ def handle_user_command(p, sid, line, require_shown=False):
         old = approvals.get(stage)
         if old and old.get("sha256") == digest and (not bound or args[4] == digest):
             return "[SDLC] This version of %s.md is already approved." % stage
-        if require_shown and not bound and (not shown or shown["stage"] != stage):
+        if codex and not bound and (not shown or shown["stage"] != stage):
             return ("[SDLC] Approval failed: this session has not shown the pending %s.md. "
                     "Show the current document and ask the user to confirm it." % stage)
         if ((bound and args[4] != digest) or
@@ -1299,12 +1303,14 @@ def handle_user_command(p, sid, line, require_shown=False):
         p.audit("activate", feature=slug, by=user)
         exists = os.path.isfile(os.path.join(p.fdir(slug), "intent.md"))
         return "[SDLC] Active feature set to `%s` by the user.%s" % (
-            slug, "" if exists else " It has no intent.md yet: run `sdlc new %s` (skill ai-sdlc:intent)." % slug)
+            slug, "" if exists or codex else " It has no intent.md yet: run `sdlc new %s` (skill ai-sdlc:intent)." % slug)
 
     if verb == "done":
         slug = p.active(sid)
         if not slug:
             return "[SDLC] Nothing to close: no active feature."
+        if codex and not os.path.isfile(os.path.join(p.fdir(slug), "intent.md")):
+            return "[SDLC] Nothing to close. The selected feature is absent from this checkout."
         approvals = p.approvals(slug)
         approvals["done"] = {"by": user, "at": now()}
         p.save_approvals(slug, approvals)
@@ -1322,8 +1328,8 @@ def handle_user_command(p, sid, line, require_shown=False):
 # --------------------------------------------------------------------- fingerprint
 
 
-def git(root, *args):
-    r = subprocess.run(["git", "-C", root] + list(args), capture_output=True, timeout=30)
+def git(root, *args, timeout=30):
+    r = subprocess.run(["git", "-C", root] + list(args), capture_output=True, timeout=timeout)
     return r.returncode, r.stdout
 
 
@@ -1440,7 +1446,7 @@ def remember_pending(p, sid):
         p.save_session(sid, sess)
 
 
-def prompt_result(p, sid, line, resolve=None, codex=False):
+def prompt_result(p, sid, line, codex_ui=None):
     """Resolve and apply a guarded action under the same lock as typed commands."""
     with p.transaction():
         sess = p.session(sid)
@@ -1448,12 +1454,13 @@ def prompt_result(p, sid, line, resolve=None, codex=False):
             base = base_commit(p)
             sess.update(baseline_base=base, baseline_fp=fingerprint(p, base))
             p.save_session(sid, sess)
-        line, message = resolve(p, sid, line) if resolve else (line, None)
+        line, message = codex_ui.resolve_action(p, sid, line) if codex_ui else (line, None)
         status = bool(re.fullmatch(r"sdlc\s+status", line, re.I))
-        response = handle_user_command(p, sid, line, require_shown=codex) if line and not status else None
+        response = handle_user_command(p, sid, line, codex=bool(codex_ui)) if line and not status else None
         remember_pending(p, sid)
         parts = [part for part in (response, message) if part]
-        parts.append(p.status(sid, verbose=bool(parts) or status, codex=codex))
+        preview = codex_ui.preview_context(p, sid) if codex_ui else None
+        parts.append(p.status(sid, verbose=bool(parts) or status, codex=bool(codex_ui), preview=preview))
         return status, "\n".join(parts)
 
 

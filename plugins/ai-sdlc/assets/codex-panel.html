@@ -167,6 +167,11 @@
   function feature(data) {
     const block = el('section');
     block.append(el('h1', '', data.active || t('No active feature')));
+    if (data.notice) {
+      block.append(el('p', 'note warn', [t(data.notice), data.source].filter(Boolean).join(' · ')));
+      if (!data.stage) return block;
+      block.append(el('p', 'note', t('Open the feature worktree to continue.')));
+    }
     if (!data.active) {
       if (data.others.length) block.append(el('p', 'note', t('Choose a feature in chat') + ' · sdlc feature <slug>'));
       return block;
@@ -202,7 +207,7 @@
     return block;
   }
   function checklist(data) {
-    const grid = el('div', data.active ? 'grid full' : 'grid');
+    const grid = el('div', data.stage ? 'grid full' : 'grid');
     function list(heading, cls) {
       const section = el('section', cls);
       const dl = el('dl');
@@ -210,16 +215,17 @@
       grid.append(section);
       return dl;
     }
-    if (data.active) {
+    if (data.stage) {
       const files = list('Documents', 'files');
       for (const [name, value] of Object.entries(data.stages)) row(files, name + '.md', value);
+      if (data.notice && data.design) row(files, 'Design review', data.design);
     }
-    const checks = list('Checks', 'checks');
+    const checks = list(data.notice ? 'This checkout' : 'Checks', 'checks');
     row(checks, 'Code changes', data.gate);
     row(checks, 'Tests', data.locked ? 'locked' : 'unlocked');
     row(checks, 'Verification', data.verify);
-    if (data.design) row(checks, 'Design review', data.design);
-    if (data.active) {
+    if (!data.notice && data.design) row(checks, 'Design review', data.design);
+    if (data.active && !data.notice) {
       row(checks, 'Review', data.review);
       row(checks, 'Security', data.security);
     }

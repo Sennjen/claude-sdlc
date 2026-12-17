@@ -30,8 +30,13 @@ The default artifact directory is `docs/sdlc/`. The project can set another `art
   local plugin readiness. The widget stores only its expanded state in the host.
   It sends no requests. A session can record a pending turn for work started after
   the prompt. Set `"codex_auto_panel": false` for manual snapshots only.
+- If the selected feature folder is missing, Codex can look for the same project
+  and feature in registered local Git worktrees. A unique match can supply a branch
+  or directory label, document states and a design review status to chat and panel
+  previews. The lookup reads configuration, documents, approvals and review inputs.
+  It does not import sessions, execute checks or write to another worktree.
 - An explicit live panel request starts a temporary listener on `127.0.0.1`. Its
-  random URL grants read access to a summary of one checkout and session. Treat the URL
+  random URL grants read access to the session summary and any linked preview. Treat the URL
   as private. It can appear in local tool output and browser history. The summary includes
   project and feature names, stages, check outcomes, a recorded HTTPS PR link, and local
   plugin readiness. It excludes document contents, approval reasons, session IDs, command

@@ -65,6 +65,7 @@ def render_widget(project, sid, language="en", desktop=False):
         diagnostics.append((label("SDLC session"), session))
 
     active = state["active"]
+    notice = state.get("notice")
     others = state["others"]
     heading = []
     if active:
@@ -84,7 +85,11 @@ def render_widget(project, sid, language="en", desktop=False):
             elif value in ("approved", "skipped"):
                 attrs, prefix = " data-done", "✓ " if value == "approved" else "– "
             stages.append("<li%s>%s%s</li>" % (attrs, prefix, label(stage.title())))
-        fields["stages"] = '<ol aria-label="%s">%s</ol>' % (label("Stage"), "".join(stages))
+        if state["stage"]:
+            fields["stages"] = '<ol aria-label="%s">%s</ol>' % (label("Stage"), "".join(stages))
+        if notice:
+            text = " · ".join(filter(None, (label(notice), escape(state["source"]))))
+            fields["stages"] = '<div class="sdlc-warn">%s</div>' % text + fields["stages"]
     elif not state["fast"]:
         heading.append(label("Choose a feature in chat" if others else "No active feature"))
     if state["fast"]:
@@ -96,16 +101,30 @@ def render_widget(project, sid, language="en", desktop=False):
         fields["features"] = rows(other_rows)
     checks = [(label("Code changes"), label(state["gate"])),
               (label("Tests"), label("locked" if state["locked"] else "unlocked"))]
-    if active:
-        checks.extend([(label("Review"), status(state["review"])), (label("Security"), status(state["security"]))])
-        if state["design"]:
-            checks.append((label("Design review"), status(state["design"])))
-    summary = label("Verification") + " · " + status(state["verify"])
-    details = rows(checks + diagnostics)
-    if active:
-        details += "<h3>%s</h3>" % label("Documents")
-        details += rows([(key + ".md", status(state["stages"][key])) for key in sdlc.STAGES])
-        if others:
+    documents = [(key + ".md", status(value)) for key, value in state["stages"].items()]
+    if notice:
+        summary, details = label("This checkout"), ""
+        if documents:
+            stage = state["stage"]
+            summary = label("Documents")
+            if stage in state["stages"]:
+                summary += " · " + stage + ".md · " + status(state["stages"][stage])
+            if state["design"]:
+                documents.append((label("Design review"), status(state["design"])))
+            details = rows(documents) + "<div>%s</div>" % label("Open the feature worktree to continue.")
+            details += "<h3>%s</h3>" % label("This checkout")
+        checks.append((label("Verification"), status(state["verify"])))
+        details += rows(checks + diagnostics)
+    else:
+        summary = label("Verification") + " · " + status(state["verify"])
+        if active:
+            checks.extend([(label("Review"), status(state["review"])), (label("Security"), status(state["security"]))])
+            if state["design"]:
+                checks.append((label("Design review"), status(state["design"])))
+        details = rows(checks + diagnostics)
+        if documents:
+            details += "<h3>%s</h3>" % label("Documents") + rows(documents)
+        if active and others:
             details += "<h3>%s</h3>" % label("Other features") + rows(other_rows)
     fields["details"] = '<details><summary class="cursor-interaction">%s</summary>%s</details>' % (summary, details)
     return template.substitute(fields)
