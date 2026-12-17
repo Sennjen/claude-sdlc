@@ -1,6 +1,6 @@
 {
   "name": "ai-sdlc",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "description": "AI-native SDLC with human approvals, code and test gates, verification, and independent review.",
   "author": {
     "name": "Yevhenii Dziubenko",
@@ -14,7 +14,7 @@
   "interface": {
     "displayName": "AI-native SDLC",
     "shortDescription": "Plan, approve, build, verify, and review changes",
-    "longDescription": "A local SDLC workflow with a live read-only side panel in Codex Desktop, guarded chat actions, hash-bound approvals, locked regression tests, and verification hooks. Includes nine skills. Requires trusted lifecycle hooks in a supported local Codex client.",
+    "longDescription": "A local SDLC workflow with inline status widgets in Codex Desktop, an optional live panel, guarded chat actions, hash-bound approvals, locked regression tests, and verification hooks. Includes nine skills. Requires trusted lifecycle hooks in a supported local Codex client.",
     "developerName": "Yevhenii Dziubenko",
     "category": "Developer Tools"
   }

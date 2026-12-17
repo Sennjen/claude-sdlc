@@ -148,7 +148,7 @@ def post_tool(data, p):
     else:
         sdlc.hook_post_tool(data, p)
     # A new feature can appear in the middle of the first turn.
-    notice = codex_ui.panel_request(p, data, after_tool=True)
+    notice = codex_ui.widget_request(p, data, after_tool=True)
     if notice:
         emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": notice}})
 
@@ -224,15 +224,16 @@ def subagent_stop(data, p):
 def prompt(data, p):
     sid = data.get("session_id")
     line = sdlc.user_line(data.get("prompt"))
-    panel = bool(re.fullmatch(r"(?:sdlc|\$ai-sdlc:status)\s+panel", line, re.I))
-    status, context = sdlc.prompt_result(p, sid, "" if panel else line, codex_ui.resolve_action, codex=True)
+    match = re.fullmatch(r"(?:sdlc|\$ai-sdlc:status)\s+(panel|widget)", line, re.I)
+    mode = match.group(1).lower() if match else None
+    status, context = sdlc.prompt_result(p, sid, "" if mode else line, codex_ui.resolve_action, codex=True)
     if status:
         context += "\n[SDLC] Show the status only. Do not start or resume implementation."
-    card = status or bool(re.match(r"^(sdlc\s+ui\b|\$ai-sdlc:status\b)", line, re.I))
-    context += "\n" + codex_ui.prompt_context(p, sid, card and not panel)
-    notice = codex_ui.panel_request(p, data, explicit=panel)
+    card = not mode and (status or bool(re.match(r"^(sdlc\s+ui\b|\$ai-sdlc:status\b)", line, re.I)))
+    context += "\n" + codex_ui.prompt_context(p, sid, card)
+    notice = codex_ui.widget_request(p, data, mode="card" if card else mode)
     if notice:
-        context += "\n" + notice
+        context = notice + "\n" + context
     emit({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}})
 
 

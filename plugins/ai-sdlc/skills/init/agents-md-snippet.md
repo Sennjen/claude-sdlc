@@ -22,7 +22,8 @@ Artifacts live in `docs/sdlc/<feature>/` (intent.md, spec.md, plan.md, progress.
 - Reviews and audits report findings by default. Require explicit permission to edit,
   commit, push or publish. Create a draft PR only on request.
 - Keep routine updates short. Use `ai-sdlc:status` on request or at human decisions.
-  Follow `[SDLC auto panel]` once in local Codex Desktop. Use `sdlc panel` to reopen it.
+  On `[SDLC widget]`, append a compact inline snapshot to the final Desktop reply.
+  Use `sdlc panel` only for an explicit live browser request. Never open tabs automatically.
   Use `chat --session ID --text` in terminals. Keep HTML fragments out of Git.
 
 ## Commands

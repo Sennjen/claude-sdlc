@@ -1,6 +1,6 @@
 ---
 name: status
-description: "Show SDLC stages, approvals, progress, verification, review and hook readiness. Use for status, next actions, an interactive chat card or a live Codex side panel. Showing status does not authorize implementation or approval."
+description: "Show SDLC stages, approvals, progress, verification, review and hook readiness. Use for status, next actions, an inline widget, an interactive chat card or an explicitly requested live browser panel. Showing status does not authorize implementation or approval."
 ---
 
 # Show SDLC status
@@ -11,15 +11,26 @@ If the hook context is missing, report that enforcement is unconfirmed. Resolve
 Omit `--session` in that case. Never invent IDs, tokens or approval commands.
 Add `--language uk` or `--language ru` for Ukrainian or Russian labels. The default is English.
 
+## Compact inline status in Codex Desktop
+
+For `[SDLC widget]` in an interactive Desktop conversation, finish the original task,
+then render one fresh compact snapshot at the bottom of the reply. Skip automatic
+widgets in subagents, automations, terminals, strict output formats, when the user
+declines, or when already sending a full interactive card. An explicit `sdlc widget`
+or `$ai-sdlc:status widget` asks for the compact snapshot alone.
+
+Run `chat --session ID --widget`. Add `--desktop` for the bundled macOS Codex client
+to include local hook and skill readiness. Save stdout to a new file in the task's
+writable visualization directory and embed it as described below. Keep earlier
+snapshots intact. If inline rendering or the directory is unavailable, give one
+short status line in the user's language. Never open a tab or run a listener for a
+widget. This view has no actions. It cannot change the active feature or authorize work.
+
 ## Live panel in local Codex Desktop
 
-Open the panel on `[SDLC auto panel]` from the trusted hook, `sdlc panel`,
-`$ai-sdlc:status panel` or a user request for a live SDLC side panel.
-The automatic hint accompanies the original task. Keep working on that task.
-Skip automatic opening silently in subagents, automations, terminals, when the user
-declines, or when the host lacks a local browser panel or a long-running command tool.
-Never request extra permissions for automatic opening. Do not retry on later prompts
-after a user closes the panel. A new explicit panel request can reopen it.
+Only start this optional view for an explicit `sdlc panel`, `$ai-sdlc:status panel`
+or a user request for a live browser tab. Use the compact inline widget when the
+user wants status without a browser. Do not start a listener in subagents or automations.
 
 Reuse this chat's existing panel for the same project and session if available.
 Otherwise run `panel --session ID` from the project as a foreground process with an early

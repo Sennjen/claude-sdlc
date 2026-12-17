@@ -71,7 +71,7 @@ DEFAULTS = {
     # "advisory": the spec and plan skills have sdlc-design-reviewer read the document before
     # the user approves it, and the SDLC bar offers that review. "off": neither. It gates nothing.
     "design_review": "advisory",
-    # Codex Desktop can request the live view once per interactive SDLC chat.
+    # Keep the original Codex option name for projects that opted out of automatic UI.
     "codex_auto_panel": True,
 }
 

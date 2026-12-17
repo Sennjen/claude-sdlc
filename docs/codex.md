@@ -111,21 +111,42 @@ Unpaired or stale reports supply no new verdict. Code, relevant documents, appro
 skip state, repository instructions and review policy participate in freshness checks.
 Keep these inputs stable while reviewers work.
 
+## Inline status widget
+
+With open work in local Codex Desktop, the trusted `UserPromptSubmit` hook asks Codex to
+append a compact read-only widget to the final reply. When work starts mid-turn,
+`PostToolUse` can supply that hint once. Empty projects stay quiet. With several open
+features and no selection, the widget lists them without changing the session.
+Select one with `sdlc feature <slug>`. Use `sdlc widget` or `$ai-sdlc:status widget` for
+an explicit snapshot, or `sdlc status` for the full card with guarded actions.
+
+Hooks supply context. Codex controls rendering and may skip a hint. Each eligible
+prompt gets a fresh request, including sessions that received a version 0.16.0 panel hint.
+Opening an empty conversation does not run the hook. The widget stays in its
+message. The plugin cannot pin it above the composer or inside the Changes sidebar.
+The widget never opens a browser, polls a server or sends actions. Expand the
+verification row for current checks, document approvals and other open features.
+Earlier replies retain their snapshots. Checks run by `Stop` appear on the next turn.
+
+`sdlc chat --session ID --widget` emits the inline fragment. Add `--language uk` or
+`--language ru` for translated labels. The default view distinguishes saved session
+data from hook trust. Add `--desktop` to query the bundled macOS Codex CLI once for
+plugin version, skills and trusted hooks. Configuration alone cannot prove hook
+execution in this chat. A missing client leaves project data visible.
+The host saves the fragment in the conversation's writable visualization directory.
+Use a short status line when that directory or inline rendering is unavailable.
+
+Set `"codex_auto_panel": false` in `sdlc.config.json` to disable automatic widgets.
+The existing option defaults to true and preserves earlier opt-outs. The automatic
+hint is for the main interactive Desktop chat. It does not apply to terminal output,
+subagent reports, automations, requested strict formats or replies with a full card.
+Claude Code keeps its own status bar.
+
 ## Live side panel
 
-On the first message with open SDLC work, the trusted `UserPromptSubmit` hook asks
-local Codex Desktop to open a [browser tab beside chat](https://learn.chatgpt.com/docs/browser#arrange-tabs-and-chat).
-If a feature starts during the turn, `PostToolUse` can issue that request instead.
-An empty project stays quiet. Multiple open tasks appear as a list until you select one.
-The hooks return context for Codex. They cannot open a tab themselves. Opening an
-empty conversation before the first turn does not start the panel.
-
-Automatic opening requires a main interactive chat, an available `open_in_codex` tool
-and support for long-running local commands. Codex may skip the request. The session
-records one request, without assuming it succeeded. Closing the tab keeps it closed
-for the rest of that session. Send `sdlc panel` or `$ai-sdlc:status panel` to reopen it.
-Set `"codex_auto_panel": false` in `sdlc.config.json` to use manual opening only.
-This option defaults to true in existing projects. Claude Code uses its own status bar.
+Only an explicit request such as `sdlc panel` or `$ai-sdlc:status panel` asks Codex
+to open a [browser tab beside chat](https://learn.chatgpt.com/docs/browser#arrange-tabs-and-chat).
+This optional live view needs `open_in_codex` and support for long-running local commands.
 
 The tab follows one checkout and SDLC session. It refreshes the project every four
 seconds while visible. Hide the tab to pause polling. After 30 minutes without a
@@ -210,11 +231,11 @@ workflow state from JavaScript.
 
 The existing `docs/sdlc/`, `.sdlc/`, and approval hashes remain compatible. Before using Codex,
 manually merge the [Codex instructions](../plugins/ai-sdlc/skills/init/agents-md-snippet.md)
-into `AGENTS.md`. Fill in the project's actual commands. Remove any older requirement to
-append a card to every reply. Ignore `.sdlc/` and `docs/sdlc/_ui/` in Git, adjusting for
-a custom artifact directory. Version 0.16.0 requests the live panel by default for open
-work. Set `"codex_auto_panel": false` for manual opening. It uses the same six hook
-events as version 0.15.0, which added `SubagentStart`. Refresh
+into `AGENTS.md`. Fill in the project's actual commands. Remove old instructions to open a
+browser automatically. Ignore `.sdlc/` and `docs/sdlc/_ui/` in Git, adjusting for
+a custom artifact directory. Version 0.16.0 requested a live tab. Version 0.16.1
+requests a compact widget using the same `codex_auto_panel` preference. It retains
+the six hook events from version 0.15.0, which added `SubagentStart`. Refresh
 the installed package, inspect the changed definitions and rerun `doctor`. Older review
 and verification records lack the new input hashes and need a fresh run.
 
@@ -316,6 +337,10 @@ Use a disposable local repository in the intended client. Do not publish a real 
    artifacts and approvals are unchanged. Try a multiline approval question in B.
 10. Accept a plan in Codex Plan Mode. Confirm code remains blocked after saving `plan.md`
     and before a separate user approval.
+11. With open work, type an ordinary question directly into a local Desktop chat.
+    Check that the reply contains the compact widget and that no browser tab or listener
+    opens. Check a second reply in the same chat, including a session that received a
+    0.16.0 panel hint. Record hook delivery and visible rendering separately.
 
 ## Codex behavior scenarios
 

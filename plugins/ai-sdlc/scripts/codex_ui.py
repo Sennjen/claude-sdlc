@@ -373,13 +373,22 @@ def chat(p, argv):
     parser.add_argument("--session")
     formats = parser.add_mutually_exclusive_group()
     formats.add_argument("--html", action="store_true", help="emit an inline interactive fragment")
+    formats.add_argument("--widget", action="store_true", help="emit a compact read-only inline snapshot")
     formats.add_argument("--text", action="store_true", help="emit plain terminal text")
+    parser.add_argument("--desktop", action="store_true", help="include bundled macOS Codex readiness in --widget")
     parser.add_argument("--language", choices=("en", "uk", "ru"), default="en")
     try:
         args = parser.parse_args(argv)
+        if args.desktop and not args.widget:
+            parser.error("--desktop requires --widget")
+        if args.widget and args.session is not None and not re.fullmatch(r"[a-zA-Z0-9_.-]+", args.session):
+            parser.error("Invalid SDLC session ID")
     except SystemExit as exc:
         return exc.code
-    if args.html or args.text:
+    if args.widget:
+        from codex_widget import render_widget
+        print(render_widget(p, args.session, args.language, args.desktop))
+    elif args.html or args.text:
         print((render_html if args.html else render_text)(p, args.session, args.language))
     else:
         print(render(p, args.session))
@@ -414,42 +423,66 @@ def resolve_action(p, sid, line):
                 (action_id, target, skill, " with argument `" + argument + "`" if argument else ""))
 
 
-def panel_request(p, data, *, explicit=False, after_tool=False):
-    """Request a view once. Hooks cannot open a host tab or confirm it was shown."""
+def widget_request(p, data, *, mode=None, after_tool=False):
+    """Offer one snapshot per eligible turn. A context hint is never a display receipt."""
     sid = data.get("session_id")
     if not sid or data.get("agent_id") or data.get("agent_type"):
         return ""
-    if not explicit:
-        if not p.cfg["codex_auto_panel"]:
+    auto = p.cfg["codex_auto_panel"] and mode is None
+    turn = data.get("turn_id")
+    waiting = "codex_widget_waiting"
+    if after_tool:
+        # Fast path for the many tools that cannot start a new feature.
+        if not auto:
             return ""
         sess = p.session(sid)
-        if sess.get("codex_panel_requested") or "baseline_base" not in sess:
+        if not sess.get(waiting) or not sess.get("active"):
             return ""
-        # Post-tool events without a session selection are frequent in empty projects.
-        if after_tool and not sess.get("active"):
-            return ""
-        if not sess.get("fasttrack") and not p.active(sid):
-            if "active" in sess or not any(not p.is_done(f) for f in p.features()):
-                return ""
     with p.transaction():
         sess = p.session(sid)
-        if not explicit and sess.get("codex_panel_requested"):
-            return ""
-        if not sess.get("codex_panel_requested"):
-            sess["codex_panel_requested"] = True
+        if after_tool:
+            if not sess.get(waiting) or not sess.get("active"):
+                return ""
+            # Some clients omit the turn ID on one or both kinds of event.
+            if turn and sess[waiting] not in (True, turn):
+                return ""
+        slug = p.active(sid) if auto else None
+        fast = bool(sess.get("fasttrack"))
+        count = (sum(not p.is_done(f) for f in p.features()) if auto and not slug and not fast else 0)
+        # Only a turn that began without open work needs a post-tool hint.
+        # Claim it under the session lock, even when parallel tools finish together.
+        pending = (turn or True) if auto and not (slug or fast or count) else None
+        if sess.get(waiting) != pending:
+            if pending is None:
+                sess.pop(waiting, None)
+            else:
+                sess[waiting] = pending
             p.save_session(sid, sess)
     cli = shlex.quote(os.path.join(sdlc.PLUGIN_ROOT, "bin", "sdlc"))
-    command = cli + " panel --session " + shlex.quote(sid)
-    if explicit:
+    if mode == "panel":
         return ("[SDLC panel] Show the read-only live panel only. Follow ai-sdlc:status. Run "
-                + command + " with an early yield. Do not start implementation or approve anything.")
-    return ("[SDLC auto panel] In the main interactive local Codex Desktop chat with open_in_codex, "
-            "open the read-only SDLC panel once alongside the user's task. Skip silently in subagents, "
-            "automations, other clients, if the user declines, or if unavailable or already open. "
-            "Follow ai-sdlc:status for the panel only. Run " + command +
-            " from " + shlex.quote(p.root) + " with an early yield, using --language uk or ru if appropriate. "
-            "Show its private loopback URL via open_in_codex (browser, right). Do not print the URL. "
-            "Continue the original request without waiting for the listener to exit.")
+                + cli + " panel --session " + shlex.quote(sid) +
+                " with an early yield. Do not start implementation or approve anything.")
+    if mode == "widget":
+        intent = "Show only the read-only snapshot. Do not start implementation or approve anything."
+        fallback = "Use chat --text with the same session if inline display is unavailable."
+    elif auto and not pending:
+        intent = ("For this interactive Codex Desktop reply, answer the user first and append one compact "
+                  "status widget at the bottom, even for a short reply. Skip for automation, terminals, "
+                  "a full SDLC card, a constrained output format or if the user declines.")
+        label = slug + " · " + p.current_stage(slug)[0].title() if slug else "Open features · %d" % count
+        if fast:
+            label = (label + " · " if slug else "") + "Fast-track"
+        fallback = ("If inline rendering is unavailable, use one localized status line "
+                    "(SDLC · " + label + "). Refresh it if the task changed.")
+    else:
+        return ""
+    return ("[SDLC widget] " + intent + " At the end of the task run " + cli + " chat --session " +
+            shlex.quote(sid) + " --widget from " + shlex.quote(p.root) +
+            " (add --language uk or ru as appropriate, --desktop for bundled macOS Codex). "
+            "Save stdout as a new HTML file in this thread's writable visualization directory. "
+            'Embed visualize{"path":"/absolute/path/to/file.html"} on its own line using the actual path. '
+            "Never open a tab or start a listener for this widget. " + fallback)
 
 
 def prompt_context(p, sid, card=False):

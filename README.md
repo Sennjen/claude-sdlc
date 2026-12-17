@@ -38,13 +38,12 @@ marketplace instead. Restart the client, review and trust the plugin hooks (`/ho
 CLI), then run `$ai-sdlc:init` in your target project. The native manifest selects a Codex
 adapter and shares the workflow skills and Python gatekeeper with Claude Code.
 
-Codex uses `AGENTS.md` and an inline interactive status block in chat
-(`$ai-sdlc:status` or `sdlc status`) on clients with inline visualization support.
-Routine updates stay brief. At decisions and on request, the card offers buttons that
-send guarded messages through chat. Use `sdlc chat --session ID --text` in terminals.
-In local Codex Desktop, the hooks ask Codex to open a [read-only panel](docs/codex.md#live-side-panel)
-once per chat with open SDLC work. It shows hook readiness, stage approvals, plan
-progress, checks, reviews and the recorded PR. Use `sdlc panel` to reopen it.
+In local Codex Desktop, the hooks ask Codex to include a [compact status widget](docs/codex.md#inline-status-widget)
+at the end of replies with open SDLC work. It shows the stage, plan progress and check
+results in chat. Each widget is a snapshot. Codex decides whether to render it.
+Use `sdlc widget` for a compact snapshot or `sdlc status` for guarded actions.
+The optional [live panel](docs/codex.md#live-side-panel) opens a separate browser tab
+only on explicit request. Use `sdlc chat --session ID --text` in terminals.
 Run `/absolute/path/to/claude-sdlc/plugins/ai-sdlc/bin/sdlc doctor` from the target
 project to check the selected CLI, enabled skills, package version and all six hooks.
 Use `--desktop` for the bundled macOS ChatGPT CLI or `--codex PATH` for a specific build.
@@ -66,7 +65,7 @@ This is an independent project, not made or endorsed by Anthropic or OpenAI.
 | Hooks | `hooks/hooks.json` (Claude), `hooks/codex.json` and `scripts/codex.py` (Codex), shared `scripts/sdlc.py` | Deterministic gates when hooks are enabled and trusted |
 | Skills | `plugins/ai-sdlc/skills/*` | Per-stage playbooks and templates, loaded on demand |
 | Agents | `plugins/ai-sdlc/agents/sdlc-design-reviewer.md`, `plugins/ai-sdlc/agents/sdlc-reviewer.md`, `plugins/ai-sdlc/agents/sdlc-security-reviewer.md` | Independent read-only reviewers: of the spec and plan before approval, and of the code and its security for stage 5 |
-| UI | `hooks/ui.tsx` (Claude), `scripts/codex_ui.py`, `scripts/codex_panel.py` and the status skill (Codex) | Claude has a band above the prompt. Supported Codex clients offer a chat card with guarded buttons and a live read-only side panel |
+| UI | `hooks/ui.tsx` (Claude), `scripts/codex_ui.py`, `scripts/codex_widget.py` and `scripts/codex_panel.py` (Codex) | Claude has a band above the prompt. Codex supports a compact reply widget, a card with guarded buttons and an optional live panel |
 | Repository instructions | `AGENTS.md` (Codex), `CLAUDE.md` (Claude), added by init | Short always-on rules for the repository |
 | `sdlc.config.json` | repo root | Opt-in switch plus verify commands. Without it the plugin does nothing |
 
@@ -125,6 +124,7 @@ sdlc trivial off                end fast-track
 sdlc unlock tests               allow test edits again
 sdlc feature <slug>             switch the active feature
 sdlc done                       close the active feature once its PR exists
+sdlc widget                     show a compact read-only snapshot in the Codex reply
 sdlc status                     show status (Codex embeds an interactive block when supported)
 sdlc panel                      open the live read-only view beside chat (local Codex Desktop)
 ```

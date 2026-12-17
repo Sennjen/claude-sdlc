@@ -25,9 +25,12 @@ The default artifact directory is `docs/sdlc/`. The project can set another `art
   the task's visualization directory or a Git-ignored `_ui/` in the artifact directory.
   The terminal text renderer needs no file. Init instructs the agent to ignore `.sdlc/`
   and the card directory. Existing projects should check their ignore rules.
-- In an SDLC chat, the plugin can ask Codex Desktop to show a side panel once.
-  The local session file records that request. Set `"codex_auto_panel": false` in
-  `sdlc.config.json` for manual opening only. The panel runs a temporary listener on `127.0.0.1`. Its
+- For open work, Codex can include a compact read-only snapshot in each reply.
+  It contains feature names, stages, check outcomes and optionally a PR number and
+  local plugin readiness. The widget stores only its expanded state in the host.
+  It sends no requests. A session can record a pending turn for work started after
+  the prompt. Set `"codex_auto_panel": false` for manual snapshots only.
+- An explicit live panel request starts a temporary listener on `127.0.0.1`. Its
   random URL grants read access to a summary of one checkout and session. Treat the URL
   as private. It can appear in local tool output and browser history. The summary includes
   project and feature names, stages, check outcomes, a recorded HTTPS PR link, and local
@@ -47,9 +50,10 @@ The client and model provider handle this context under their own data settings.
 The hooks and `sdlc verify` run the project's configured shell commands with the local
 environment. Those commands can read files, write output, use credentials or contact
 external services. Inspect `sdlc.config.json` before enabling a project. `sdlc doctor`
-starts the selected local Codex CLI and reads its effective plugin metadata. The live
-panel repeats this lookup every two minutes while visible and on manual refresh.
-Neither action starts a model turn or approves hooks. Following a PR link contacts the
+starts the selected local Codex CLI and reads its effective plugin metadata.
+`sdlc chat --widget --desktop` makes a single lookup through the bundled macOS CLI.
+The live panel repeats this lookup every two minutes while visible and on manual
+refresh. These checks do not start a model turn or approve hooks. Following a PR link contacts the
 code hosting service. Repository pushes, PR creation and external
 review tools can share data with the selected services.
 

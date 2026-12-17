@@ -37,6 +37,11 @@ class CodexPackageTest(unittest.TestCase):
             self.assertEqual(rendered.returncode, 0, rendered.stdout + rendered.stderr)
             self.assertIn('<button type="button"', rendered.stdout)
             self.assertIn("window.openai.sendFollowUpMessage", rendered.stdout)
+            widget = subprocess.run([str(installed[0]), "chat", "--widget"], env=env, cwd=root,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(widget.returncode, 0, widget.stdout + widget.stderr)
+            self.assertIn('id="sdlc-widget"', widget.stdout)
+            self.assertNotIn("sendFollowUpMessage", widget.stdout)
             panel = subprocess.run([str(installed[0]), "panel", "--help"], env=env, cwd=root,
                                    capture_output=True, text=True, timeout=10)
             self.assertEqual(panel.returncode, 0, panel.stdout + panel.stderr)

@@ -1,4 +1,4 @@
-"""Exercise the live panel against disposable checkouts and a local HTTP client."""
+"""Exercise the inline widget and the optional live panel against disposable checkouts."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 import http.client
@@ -65,20 +65,28 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(self.cli("panel", "--session", "../bad")[0], 2)
         self.assertEqual(self.cli("panel", "--help")[0], 0)
 
-    def test_auto_open_once_for_an_existing_task_per_chat(self):
+    def test_widget_retries_a_missed_reply_without_automatic_tabs_or_a_receipt(self):
         self.cli("new", "feat-a")
-        first = self.prompt("continue")
-        self.assertIn("[SDLC auto panel]", first)
-        self.assertIn("open_in_codex", first)
-        self.assertIn("panel --session " + SID, first)
-        self.assertNotIn("[SDLC auto panel]", self.prompt("next"))
-        self.assertIn("[SDLC panel]", self.prompt("sdlc panel"))
+        for line in ("тест", "Which branch?", "continue"):
+            context = self.prompt(line)
+            self.assertTrue(context.startswith("[SDLC widget]"))
+            self.assertIn("chat --session " + SID + " --widget", context)
+            self.assertIn("visualize", context)
+            self.assertIn("SDLC · feat-a · Intent", context)
+            self.assertNotIn("open_in_codex", context)
+            self.assertNotIn("panel --session", context)
+            self.assertNotIn("127.0.0.1", context)
+        p = sdlc.Project(self.root)
+        self.assertNotIn("codex_panel_requested", p.session(SID))
+        # A v0.16.0 hint is not proof of display, even on an existing session.
+        p.save_session(SID, dict(p.session(SID), codex_panel_requested=True))
+        self.assertIn("[SDLC widget]", self.prompt("continue"))
         other = self.hook("prompt", session_id="second", prompt="continue")
-        self.assertIn("panel --session second", other["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("chat --session second --widget", other["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(self.snapshot()["stages"]["intent"], "draft")
 
-    def test_new_task_requests_a_panel_after_the_tool_once_even_in_parallel(self):
-        self.assertNotIn("[SDLC auto panel]", self.prompt("start"))
+    def test_new_task_requests_a_widget_after_the_tool_once_even_in_parallel(self):
+        self.assertNotIn("[SDLC widget]", self.prompt("start"))
         event = dict(tool_name="exec_command", tool_input={"cmd": "git status"})
         self.assertEqual(self.hook("post-tool", **event), {})
         self.cli("new", "feat-a", "--session", SID)
@@ -87,31 +95,96 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(sum(bool(result) for result in results), 1)
         output = next(result for result in results if result)["hookSpecificOutput"]
         self.assertEqual(output["hookEventName"], "PostToolUse")
-        self.assertIn("[SDLC auto panel]", output["additionalContext"])
-        self.assertNotIn("[SDLC auto panel]", self.prompt("continue"))
+        self.assertIn("[SDLC widget]", output["additionalContext"])
+        self.assertIn("[SDLC widget]", self.prompt("continue"))
         self.assertEqual(self.hook("post-tool", **event), {})
 
-    def test_auto_panel_skips_manual_projects_subagents_and_closed_tasks(self):
+    def test_only_the_waiting_turn_can_request_an_after_tool_widget(self):
+        self.hook("prompt", turn_id="active", prompt="start")
+        self.cli("new", "feat-a", "--session", SID)
+        self.assertEqual(self.hook("post-tool", turn_id="old", tool_name="Bash"), {})
+        self.assertEqual(self.hook("post-tool", turn_id="active", tool_name="Bash", agent_id="a"), {})
+        # A host may supply the ID only on UserPromptSubmit.
+        output = self.hook("post-tool", tool_name="Bash")["hookSpecificOutput"]
+        self.assertIn("[SDLC widget]", output["additionalContext"])
+        for request in ("sdlc status", "sdlc ui refresh", "$ai-sdlc:status", "sdlc panel"):
+            self.assertNotIn("[SDLC widget]", self.prompt(request))
+            self.assertEqual(self.hook("post-tool", tool_name="Bash"), {})
+
+    def test_auto_widget_skips_manual_projects_subagents_and_closed_tasks(self):
         self.cli("new", "feat-a")
         worker = self.hook("prompt", agent_id="worker", prompt="review")
-        self.assertNotIn("[SDLC auto panel]", worker["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("[SDLC widget]", worker["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(self.hook("post-tool", agent_id="worker", tool_name="Bash"), {})
         self.write("sdlc.config.json", '{"codex_auto_panel": false}')
-        self.assertNotIn("[SDLC auto panel]", self.prompt("continue"))
+        self.assertNotIn("[SDLC widget]", self.prompt("continue"))
         self.assertIn("[SDLC panel]", self.prompt("sdlc panel"))
+        for command in ("sdlc widget", "$ai-sdlc:status widget"):
+            result = self.prompt(command)
+            self.assertIn("[SDLC widget]", result)
+            self.assertNotIn("Unknown command", result)
+            self.assertNotIn("--html", result)
         self.write("sdlc.config.json", "{}")
         self.prompt("sdlc done")
         empty = self.hook("prompt", session_id="fresh-chat", prompt="hello")
-        self.assertNotIn("[SDLC auto panel]", empty["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("[SDLC widget]", empty["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("[SDLC widget]", self.prompt("sdlc trivial typo"))
 
     def test_multiple_open_tasks_show_a_chooser_without_guessing(self):
         self.cli("new", "feat-a", "--session", "a")
         self.cli("new", "feat-b", "--session", "b")
-        self.assertIn("[SDLC auto panel]", self.prompt("continue"))
+        self.assertIn("SDLC · Open features · 2", self.prompt("continue"))
+        source = self.cli("chat", "--session", SID, "--widget")[1]
+        for name in ("Choose a feature in chat", "feat-a", "feat-b"):
+            self.assertIn(name, source)
         self.assertIsNone(self.snapshot()["active"])
         self.assertEqual(len(self.snapshot()["others"]), 2)
-        self.assertNotIn("[SDLC auto panel]", self.prompt("sdlc feature feat-b"))
+        self.assertIn("SDLC · feat-b", self.prompt("sdlc feature feat-b"))
         self.assertEqual(self.snapshot()["active"], "feat-b")
+
+    def test_widget_is_read_only_scoped_and_free_of_urls_or_action_tokens(self):
+        self.to_build()
+        self.write("docs/sdlc/feat-a/plan.md", "# plan\n## Work sequence\n1. [ ] First\n2. [ ] Second\n")
+        self.hook("stop")
+        self.prompt("sdlc approve plan")
+        self.write("docs/sdlc/feat-a/progress.md", "- [x] Step 1: done\n")
+        p = sdlc.Project(self.root)
+        p.set_feature_value("feat-a", "pr", {"url": "https://github.com/private/repo/pull/42"})
+        before = p.session(SID)
+        code, source = self.cli("chat", "--session", SID, "--widget", "--language", "uk")
+        self.assertEqual(code, 0)
+        self.assertEqual(before, p.session(SID))
+        for visible in ("Реалізація", "1/2 кроків", "PR #42", "погоджено", "Перевірка", "Сесія SDLC",
+                        "Виявлено", 'aria-current="step"', "<details>"):
+            self.assertIn(visible, source)
+        for private in (self.root, SID, "test ! -f FAIL", "sha256", "data-prompt", "href=", "github.com",
+                        "fetch(", "setInterval(", "sendFollowUpMessage", "127.0.0.1", "Готовий"):
+            self.assertNotIn(private, source)
+        for args in (("--widget", "--html"), ("--widget", "--text"), ("--desktop",),
+                     ("--widget", "--session", "../bad")):
+            self.assertEqual(self.cli("chat", *args)[0], 2)
+
+    def test_widget_distinguishes_project_state_and_local_hook_trust(self):
+        from codex_widget import render_widget
+        self.cli("new", "feat-a")
+        p = sdlc.Project(self.root)
+        with patch.object(panel, "client_state", side_effect=OSError("private")) as metadata:
+            self.assertIn("No session", render_widget(p, SID))
+            metadata.assert_not_called()
+            self.assertIn("Local Codex · Unknown", render_widget(p, SID, desktop=True))
+            metadata.assert_called_once_with(doctor.DESKTOP, Path(self.root))
+        client = {"status": "Check setup", "hooks": {"Stop": "Check trust", "PreToolUse": "Trusted"},
+                  "skills": [9, 9], "version": "0.16.0", "mismatch": False, "errors": False}
+        with patch.object(panel, "client_state", return_value=client):
+            source = render_widget(p, SID, "ru", desktop=True)
+        for label in ("Хуки 1/2", "Проверьте настройки", "Проверьте доверие", "0.16.0", "Навыки"):
+            self.assertIn(label, source)
+        state = self.snapshot()
+        state["active"] = '<img src=x onerror="alert(1)">'
+        with patch.object(panel, "project_state", return_value=state):
+            source = render_widget(p, SID)
+            self.assertNotIn("<img", source)
+            self.assertIn("&lt;img", source)
 
     def test_project_opt_in_bad_config_and_recovery_without_execution(self):
         Path(self.path("sdlc.config.json")).unlink()

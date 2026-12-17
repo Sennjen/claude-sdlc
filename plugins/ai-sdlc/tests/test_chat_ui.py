@@ -469,8 +469,11 @@ class ChatUiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="sdlc-ui-browser-") as directory:
             fragment = Path(directory) / "sdlc-status.html"
             fragment.write_text(source, encoding="utf-8")
+            widget = Path(directory) / "sdlc-widget.html"
+            widget.write_text(self.cli("chat", "--widget", "--session", SID, "--language", "uk")[1],
+                              encoding="utf-8")
             result = subprocess.run(["node", str(Path(__file__).with_name("chat-ui-browser.cjs")),
-                                     str(fragment)], capture_output=True, text=True, timeout=45)
+                                     str(fragment), str(widget)], capture_output=True, text=True, timeout=45)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
