@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Translate Codex lifecycle hooks to the shared SDLC gatekeeper.
 
-Usage: codex.py <prompt|pre-tool|post-tool|subagent-stop|stop>
+Usage: codex.py <prompt|pre-tool|post-tool|subagent-start|subagent-stop|stop>
 Input and output follow https://learn.chatgpt.com/docs/hooks.
 """
 import json
@@ -75,7 +75,7 @@ def pre_patch(data, p):
     sid = data.get("session_id")
     relatives = [p.rel(path, data.get("cwd")) for path in paths]
     touched = set(rel for rel in relatives if rel is not None)
-    active = p.active()
+    active = p.active(sid)
     for rel in touched:
         # All paths are checked against the pre-patch filesystem. Also account for
         # approvals this very patch would invalidate before allowing dependent work.
@@ -114,8 +114,9 @@ def pre_patch(data, p):
         prefix, suffix = p.art_rel + "/", "/intent.md"
         if rel.startswith(prefix) and rel.endswith(suffix):
             slug = rel[len(prefix):-len(suffix)]
-            if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", slug) and (not p.active() or p.is_done(p.active())):
-                p.set_active(slug)
+            if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", slug) and not p.active(sid):
+                with p.transaction():
+                    p.set_active(slug, sid)
                 notes.append("[SDLC] `%s` is now the active feature." % slug)
         note = sdlc.off_plan_note(p, rel, sid)
         if note:
@@ -140,10 +141,7 @@ def post_tool(data, p):
         for path in patch_paths(data["tool_input"].get("command")):
             rel = p.rel(path, data.get("cwd"))
             if rel and p.classify(rel) in ("code", "test", "protected"):
-                sid = data.get("session_id")
-                sess = p.session(sid)
-                sess["dirty"] = True
-                p.save_session(sid, sess)
+                p.mark_dirty(data.get("session_id"))
                 break
     elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         sdlc.hook_post_edit(data, p)
@@ -159,50 +157,80 @@ REVIEW_MARKERS = (("SDLC REVIEW: ", "sdlc-reviewer"),
                   ("SDLC DESIGN REVIEW: ", "sdlc-design-reviewer"))
 
 
+def review_path(data, p):
+    key = sdlc.digest_json([data["session_id"], data["agent_id"]])
+    return os.path.join(p.state, "reviewers", key + ".json")
+
+
+def subagent_start(data, p):
+    """Codex gives us the ID at dispatch, but the review marker only at completion."""
+    slug = p.active(data.get("session_id"))
+    if not slug or not data.get("agent_id") or not data.get("session_id"):
+        return
+    stage, state = p.current_stage(slug)
+    if stage != "build" and (stage not in sdlc.DESIGN_STAGES or state not in ("stale", "draft")):
+        return
+    saved = {"slug": slug, "stage": stage, "inputs": sdlc.review_inputs(p, slug, stage)}
+    if stage == "build":
+        # Snapshot HEAD plus local edits without rehashing a large committed branch.
+        rc, head = sdlc.git(p.root, "rev-parse", "--verify", "HEAD")
+        base = head.decode().strip() if rc == 0 else "EMPTY"
+        saved.update(base=base, change=sdlc.fingerprint(p, base))
+    else:
+        saved["sha256"] = sdlc.sha256_file(os.path.join(p.fdir(slug), stage + ".md"))
+    sdlc.write_json(review_path(data, p), saved)
+
+
 def subagent_stop(data, p):
     text = data.get("last_assistant_message") or ""
-    slug = p.active()
-    lines = text.strip().splitlines()
-    if not slug or not lines:
+    sid = data.get("session_id")
+    slug = p.active(sid)
+    if not sid or not data.get("agent_id"):
+        return
+    path = review_path(data, p)
+    saved = sdlc.read_json(path, None)
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return
+    if not saved or saved["slug"] != slug:
+        return
+    lines = text.rstrip("\r\n").splitlines()
+    if not slug or not lines or not sdlc.VERDICT.fullmatch(lines[-1]):
         return
     for marker, agent in REVIEW_MARKERS:
         if lines[0] == marker + slug:
-            sdlc.record_review(p, dict(data, agent_type=agent), text)
+            stage, _ = p.current_stage(slug)
+            if agent == "sdlc-design-reviewer":
+                expected = "Artifact: %s/%s/%s.md" % (p.art_rel, slug, stage)
+                if stage not in sdlc.DESIGN_STAGES or lines[1] != expected:
+                    return
+                if any(line.startswith("Artifact:") and line != expected for line in lines):
+                    return
+            elif stage != "build":
+                return
+            if (saved["stage"] != stage or saved["inputs"] != sdlc.review_inputs(p, slug, stage)
+                    or (stage == "build" and saved["change"] != sdlc.fingerprint(p, saved["base"]))):
+                p.audit("review-stale", feature=slug, session=sid, kind=agent)
+                return
+            sdlc.record_review(p, dict(data, agent_type=agent), text, saved)
             return
 
 
 def prompt(data, p):
     sid = data.get("session_id")
-    first = (data.get("prompt") or "").strip().splitlines()[:1]
-    line = first[0] if first else ""
-    mapped, message = codex_ui.resolve_action(p, sid, line)
-    if mapped != line:
-        data = dict(data, prompt=mapped)
-    original_emit = sdlc.emit
-    def with_card(obj):
-        # Codex needs a model reply to embed the interactive block. Claude's original
-        # status command still blocks the model turn in the shared hook path.
-        if obj.get("decision") == "block":
-            obj = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                          "additionalContext": obj.get("reason", "")}}
-        specific = obj.setdefault("hookSpecificOutput", {"hookEventName": "UserPromptSubmit"})
-        context = [specific.get("additionalContext", "")]
-        if message:
-            context.append(message)
-        if line.lower().strip() == "sdlc status":
-            context.append("[SDLC] Show the status only. Do not start or resume implementation.")
-        context.append(codex_ui.prompt_context(p, sid))
-        specific["additionalContext"] = "\n".join(context)
-        original_emit(obj)
-    sdlc.emit = with_card
-    try:
-        sdlc.hook_prompt(data, p)
-    finally:
-        sdlc.emit = original_emit
+    line = sdlc.user_line(data.get("prompt"))
+    status, context = sdlc.prompt_result(p, sid, line, codex_ui.resolve_action, codex=True)
+    if status:
+        context += "\n[SDLC] Show the status only. Do not start or resume implementation."
+    card = status or bool(re.match(r"^(sdlc\s+ui\b|\$ai-sdlc:status\b)", line, re.I))
+    context += "\n" + codex_ui.prompt_context(p, sid, card)
+    emit({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}})
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("prompt", "pre-tool", "post-tool", "subagent-stop", "stop"):
+    if len(sys.argv) != 2 or sys.argv[1] not in ("prompt", "pre-tool", "post-tool", "subagent-start",
+                                                 "subagent-stop", "stop"):
         sys.stderr.write(__doc__ + "\n")
         return 2
     name = sys.argv[1]
@@ -213,18 +241,22 @@ def main():
         root = sdlc.find_root(data.get("cwd") or os.getcwd())
         if not root:
             return 0
-        p = sdlc.Project(root)
         data = normalize(data)
+        p = sdlc.Project(root)
         if name == "prompt":
             prompt(data, p)
         elif name == "pre-tool":
             pre_tool(data, p)
         elif name == "post-tool":
             post_tool(data, p)
+        elif name == "subagent-start":
+            subagent_start(data, p)
         elif name == "subagent-stop":
             subagent_stop(data, p)
         else:
             sdlc.hook_stop(data, p)
+    except sdlc.ConfigError as exc:
+        sdlc.config_failure(name, exc, data)
     except Exception as exc:
         if p is not None:
             sdlc.hook_failed(p, "pre-edit" if name == "pre-tool" else name, exc)

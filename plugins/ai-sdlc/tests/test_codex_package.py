@@ -5,12 +5,15 @@ SDLC_CODEX_PACKAGE_CHECK=1 python3 -m unittest discover -s plugins/ai-sdlc/tests
 import json
 import os
 from pathlib import Path
-import select
+import sys
 import shutil
 import subprocess
 import tempfile
-import time
 import unittest
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import sdlc_doctor
 
 
 @unittest.skipUnless(os.environ.get("SDLC_CODEX_PACKAGE_CHECK") == "1" and shutil.which("codex"),
@@ -34,62 +37,24 @@ class CodexPackageTest(unittest.TestCase):
             self.assertEqual(rendered.returncode, 0, rendered.stdout + rendered.stderr)
             self.assertIn('<button type="button"', rendered.stdout)
             self.assertIn("window.openai.sendFollowUpMessage", rendered.stdout)
-            with tempfile.TemporaryFile() as stderr:
-                process = subprocess.Popen(["codex", "app-server"], env=env, cwd=root,
-                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr)
-                buffer = b""
-
-                def send(message):
-                    process.stdin.write((json.dumps(message) + "\n").encode())
-                    process.stdin.flush()
-
-                def rpc(identifier, method, params):
-                    nonlocal buffer
-                    send({"id": identifier, "method": method, "params": params})
-                    deadline = time.monotonic() + 35
-                    while time.monotonic() < deadline:
-                        if b"\n" not in buffer:
-                            if not select.select([process.stdout], [], [], 1)[0]:
-                                continue
-                            chunk = os.read(process.stdout.fileno(), 65536)
-                            if not chunk:
-                                self.fail("Codex app-server exited before replying to " + method)
-                            buffer += chunk
-                            continue
-                        line, buffer = buffer.split(b"\n", 1)
-                        reply = json.loads(line)
-                        if reply.get("id") == identifier:
-                            self.assertNotIn("error", reply, reply)
-                            return reply["result"]
-                    self.fail("Codex app-server timed out: " + method)
-
-                try:
-                    rpc(1, "initialize", {"clientInfo": {"name": "sdlc-package-test", "version": "1.0.0"},
-                                           "capabilities": {"experimentalApi": True}})
-                    send({"method": "initialized"})
-                    plugin = rpc(2, "plugin/read", {
-                        "pluginName": "ai-sdlc",
-                        "marketplacePath": str(root / ".agents/plugins/marketplace.json")})["plugin"]
-                    self.assertEqual({skill["name"] for skill in plugin["skills"]}, expected)
-                    self.assertEqual({hook["eventName"] for hook in plugin["hooks"]},
-                                     {"preToolUse", "postToolUse", "userPromptSubmit", "subagentStop", "stop"})
-                    self.assertEqual(len(plugin["hooks"]), 5)
-                    self.assertTrue(all("hooks/codex.json" in hook["key"] for hook in plugin["hooks"]))
-                    entries = rpc(3, "skills/list", {"cwds": [str(root)], "forceReload": True})["data"]
-                    self.assertTrue(entries)
-                    for entry in entries:
-                        self.assertEqual(entry["errors"], [])
-                        discovered = {skill["name"] for skill in entry["skills"]}
-                        self.assertTrue(expected <= discovered, expected - discovered)
-                finally:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait(timeout=5)
-                    process.stdin.close()
-                    process.stdout.close()
+            skills, hooks, plugin = sdlc_doctor.metadata(
+                "codex", root, env=env, marketplace=root / ".agents/plugins/marketplace.json")
+            events = {"preToolUse", "postToolUse", "userPromptSubmit", "subagentStart", "subagentStop", "stop"}
+            self.assertEqual({skill["name"] for skill in plugin["skills"]}, expected)
+            self.assertEqual({hook["eventName"] for hook in plugin["hooks"]}, events)
+            self.assertEqual(len(plugin["hooks"]), len(events))
+            self.assertTrue(all("hooks/codex.json" in hook["key"] for hook in plugin["hooks"]))
+            self.assertEqual(skills["errors"], [])
+            self.assertTrue(expected <= {s["name"] for s in skills["skills"] if s["enabled"]})
+            effective = sdlc_doctor.plugin_hooks(hooks)
+            self.assertEqual({h["eventName"] for h in effective}, events)
+            self.assertTrue(all(h["trustStatus"] == "untrusted" for h in effective))
+            result = subprocess.run([str(installed[0]), "doctor"], cwd=root, env=env,
+                                    capture_output=True, text=True, timeout=50)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("Enabled skills 9/9", result.stdout)
+            self.assertIn("preToolUse enabled untrusted", result.stdout)
+            self.assertNotIn("Plugin version unknown", result.stdout)
 
 
 if __name__ == "__main__":

@@ -641,6 +641,33 @@ class HookTest(unittest.TestCase):
         self.assertNotIn("decision", out)
         self.assertIn("still failing", out.get("systemMessage", ""))
 
+    def test_claude_verifies_before_and_after_a_commit_with_the_same_session(self):
+        self.to_build()
+        self.write("FAIL", "first change")
+        sh(self.root, "git", "add", "-A")
+        sh(self.root, "git", "commit", "-qm", "commit before first stop")
+        self.assertEqual(self.hook("stop")["decision"], "block")
+        os.remove(self.path("FAIL"))
+        self.write("src/app.js", "fixed\n")
+        self.assertEqual(self.cli("verify", "--session", SID)[0], 0)
+        sh(self.root, "git", "add", "-A")
+        sh(self.root, "git", "commit", "-qm", "commit verified content")
+        self.assertEqual(self.hook("stop"), {})
+        self.assertTrue(json.loads(self.cli("state", "--session", SID)[1])["verify"]["current"])
+
+    def test_claude_invalid_configuration_and_standalone_commands(self):
+        self.cli("new", "feat-a")
+        self.cli("lock-tests")
+        self.prompt("sdlc unlock what?")
+        self.prompt("sdlc approve intent\nPlease explain this example.")
+        state = json.loads(self.cli("state", "--session", SID)[1])
+        self.assertTrue(state["tests_locked"])
+        self.assertEqual(state["stage_state"], "draft")
+        self.write("sdlc.config.json", '{"verify": [')
+        self.assertEqual(self.edit("src/app.js"), "deny")
+        self.assertEqual(self.bash("cat sdlc.config.json"), "allow")
+        self.assertIn("Cannot load", self.hook("stop")["systemMessage"])
+
     def test_stop_rechecks_after_committed_fix(self):
         # A fix committed before the next stop leaves no code diff; the stop hook must still
         # record the passing run, or the UI keeps showing the old failure.
@@ -753,9 +780,9 @@ class HookTest(unittest.TestCase):
                                                      "last_assistant_message": "READY FOR HUMAN REVIEW"}))
                 for run in runs:
                     run.stdin.close()
+                    run.stdin = None
                 for run in runs:
-                    err = run.stderr.read()
-                    run.wait()
+                    _, err = run.communicate(timeout=20)
                     self.assertEqual(run.returncode, 0, err)
                     self.assertNotIn("hook error", err)
                 state = json.loads(self.cli("state")[1])

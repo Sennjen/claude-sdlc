@@ -2,12 +2,13 @@
 """AI-native SDLC gatekeeper shared by Claude Code and the Codex adapter.
 
 Hooks (stdin = hook JSON):   sdlc.py hook <prompt|pre-edit|pre-bash|post-edit|post-tool|subagent-stop|stop>
-Agent-safe CLI:              sdlc.py cli <status|state|chat|new|lock-tests|features|template-diff>
+Agent-safe CLI:              sdlc.py cli <status|state|chat|verify|doctor|new|lock-tests|features|template-diff>
 
 The plugin is inert in any repository that has no sdlc.config.json.
 Stage approvals are recorded only from real user prompts (UserPromptSubmit),
 so the agent cannot approve its own intent, spec or plan.
 """
+from contextlib import contextmanager
 import datetime
 import getpass
 import hashlib
@@ -21,6 +22,7 @@ import sys
 CONFIG_NAME = "sdlc.config.json"
 STATE_DIR = ".sdlc"
 STAGES = ("intent", "spec", "plan")
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 SKIPPABLE = ("spec",)
 # The artifacts sdlc-design-reviewer reads before the user approves them.
 DESIGN_STAGES = ("spec", "plan")
@@ -115,6 +117,61 @@ def write_json(path, data):
     os.replace(tmp, path)
 
 
+def digest_json(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+class ConfigError(ValueError):
+    """The project opted in but its policy cannot be applied."""
+
+
+def load_config(root):
+    path = os.path.join(root, CONFIG_NAME)
+    try:
+        with open(path, encoding="utf-8") as source:
+            overrides = json.load(source)
+        if not isinstance(overrides, dict):
+            raise ValueError("expected a JSON object")
+        cfg = dict(DEFAULTS, **overrides)
+        for key, default in DEFAULTS.items():
+            value = cfg[key]
+            if type(value) is not type(default):
+                raise ValueError("%s must be a %s" % (key, type(default).__name__))
+            if isinstance(value, list) and any(
+                    not isinstance(item, str) or not item.strip() or "\0" in item for item in value):
+                raise ValueError("%s must contain non-empty strings" % key)
+        if cfg["verify_timeout_sec"] <= 0:
+            raise ValueError("verify_timeout_sec must be positive")
+        for key, choices in (("design_review", ("advisory", "off")), ("on_hook_error", ("deny", "allow"))):
+            if cfg[key] not in choices:
+                raise ValueError("%s must be one of %s" % (key, ", ".join(choices)))
+        for pattern in cfg["gated_commands"]:
+            re.compile(pattern)
+        art = cfg["artifacts_dir"].replace("\\", "/").rstrip("/")
+        while art.startswith("./"):
+            art = art[2:]
+        cfg["artifacts_dir"] = art
+        if (not art.strip() or os.path.isabs(art) or re.match(r"^[A-Za-z]:", art) or "\0" in art
+                or set(art.replace("\\", "/").split("/")) & {"", ".", "..", STATE_DIR, ".git"}):
+            raise ValueError("artifacts_dir must be a relative directory inside the project")
+        return cfg
+    except (OSError, ValueError, re.error, OverflowError) as exc:
+        raise ConfigError("Cannot load %s: %s" % (path, exc)) from exc
+
+
+def config_failure(name, exc, data=None):
+    note = "SDLC: %s. Verification is unavailable. Correct the project configuration outside the agent." % exc
+    if name in ("pre-tool", "pre-edit", "pre-bash"):
+        if data and data.get("tool_name") == "Bash":
+            command = (data.get("tool_input") or {}).get("command", "")
+            # Permit inspection and the bundled diagnostic, even with a broken config.
+            doctor = shlex.quote(os.path.join(PLUGIN_ROOT, "bin", "sdlc")) + " doctor"
+            if reads_only(command) or command in (doctor, doctor + " --desktop"):
+                pre_context(note)
+        pre_decision("deny", note)
+    emit({"systemMessage": note})
+
+
 def glob_to_regex(pattern):
     out, i = [], 0
     while i < len(pattern):
@@ -143,7 +200,7 @@ def matches(rel, patterns):
 def find_root(start):
     cur = os.path.abspath(start or os.getcwd())
     while True:
-        if os.path.isfile(os.path.join(cur, CONFIG_NAME)):
+        if os.path.lexists(os.path.join(cur, CONFIG_NAME)):
             return cur
         parent = os.path.dirname(cur)
         if parent == cur:
@@ -157,12 +214,25 @@ def find_root(start):
 class Project(object):
     def __init__(self, root):
         self.root = root
-        cfg = dict(DEFAULTS)
-        cfg.update(read_json(os.path.join(root, CONFIG_NAME), {}))
+        cfg = load_config(root)
         self.cfg = cfg
         self.art_rel = cfg["artifacts_dir"].strip("/")
         self.art = os.path.join(root, self.art_rel)
         self.state = os.path.join(root, STATE_DIR)
+
+    @contextmanager
+    def transaction(self, name="state"):
+        """Serialize short read/compare/write operations across hook processes."""
+        os.makedirs(self.state, exist_ok=True)
+        with open(os.path.join(self.state, name + ".lock"), "a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            yield  # Closing the descriptor releases the lock, including on SystemExit.
 
     # -- paths
     def rel(self, path, cwd=None):
@@ -198,7 +268,7 @@ class Project(object):
         if not os.path.isdir(self.art):
             return []
         return sorted(d for d in os.listdir(self.art)
-                      if os.path.isfile(os.path.join(self.art, d, "intent.md")))
+                      if SLUG.fullmatch(d) and os.path.isfile(os.path.join(self.art, d, "intent.md")))
 
     def approvals(self, slug):
         return read_json(os.path.join(self.fdir(slug), "approvals.json"), {})
@@ -209,18 +279,35 @@ class Project(object):
     def is_done(self, slug):
         return "done" in self.approvals(slug)
 
-    def active(self):
+    def active(self, sid=None):
+        if sid:
+            sess = self.session(sid)
+            if "active" in sess:
+                slug = sess["active"]
+                return slug if slug and SLUG.fullmatch(slug) and not self.is_done(slug) else None
+            # Never guess between two tasks for a chat with no selection.
+            opened = [f for f in self.features() if not self.is_done(f)]
+            if opened:
+                return opened[0] if len(opened) == 1 else None
         try:
             with open(os.path.join(self.state, "active"), encoding="utf-8") as f:
                 slug = f.read().strip()
-            if slug:
+            if SLUG.fullmatch(slug) and not self.is_done(slug):
                 return slug
         except OSError:
             pass
         open_features = [f for f in self.features() if not self.is_done(f)]
         return open_features[0] if len(open_features) == 1 else None
 
-    def set_active(self, slug):
+    def set_active(self, slug, sid=None):
+        if sid:
+            sess = self.session(sid)
+            if sess.get("active") != slug:
+                sess.pop("shown", None)
+                sess.pop("off_plan", None)
+            sess["active"] = slug
+            self.save_session(sid, sess)
+            return
         os.makedirs(self.state, exist_ok=True)
         path = os.path.join(self.state, "active")
         if slug:
@@ -251,6 +338,8 @@ class Project(object):
 
     # -- session / local state
     def session_path(self, sid):
+        if sid and not re.fullmatch(r"[a-zA-Z0-9_.-]+", sid):
+            raise ValueError("Invalid SDLC session ID")
         return os.path.join(self.state, "sessions", (sid or "default") + ".json")
 
     def session(self, sid):
@@ -258,6 +347,13 @@ class Project(object):
 
     def save_session(self, sid, data):
         write_json(self.session_path(sid), data)
+
+    def mark_dirty(self, sid):
+        with self.transaction():
+            sess = self.session(sid)
+            if not sess.get("dirty"):
+                sess["dirty"] = True
+                self.save_session(sid, sess)
 
     def tests_locked(self):
         return os.path.exists(os.path.join(self.state, "tests-locked"))
@@ -278,29 +374,40 @@ class Project(object):
         return self.cfg.get("design_review") != "off"
 
     def design_review(self, slug, stage):
-        """The last design review of the stage's artifact; `current` while the file is unchanged."""
+        """Return the last verdict and whether its document, dependencies and policy still match."""
         review = self.feature_value(slug, "design")
         if not review or review.get("stage") != stage:
             return None
         path = os.path.join(self.fdir(slug), stage + ".md")
-        current = os.path.isfile(path) and review.get("sha256") == sha256_file(path)
+        current = (os.path.isfile(path) and review.get("sha256") == sha256_file(path)
+                   and review.get("inputs") == review_inputs(self, slug, stage))
         return {"verdict": review.get("verdict"), "at": review.get("at"), "current": current}
 
     def audit(self, event, **kw):
         os.makedirs(self.state, exist_ok=True)
+        # A shell command or check output can contain credentials. Keep only the rule and outcome.
+        kw.pop("command", None)
+        kw.pop("report", None)
         entry = {"at": now(), "event": event}
         entry.update(kw)
         with open(os.path.join(self.state, "audit.log"), "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     # -- status text
-    def status(self, sid=None, verbose=False):
+    def status(self, sid=None, verbose=False, codex=False):
         lines = []
-        slug = self.active()
+        slug = self.active(sid)
         sess = self.session(sid) if sid else {}
         if not slug:
-            lines.append("[SDLC] No active feature. " + TRIVIAL_RULE + " Code edits are blocked "
-                         "until a plan is approved. " + CLI_HINT)
+            lines.append("[SDLC] No active feature.")
+            if not sess.get("fasttrack"):
+                if len([f for f in self.features() if not self.is_done(f)]) > 1:
+                    lines.append("Multiple open features. Ask the user to select one with `sdlc feature <slug>`.")
+                elif codex:
+                    lines.append("Code gate CLOSED. For a change use ai-sdlc:intent. For a typo ask for "
+                                 "`sdlc trivial`. Answer questions without starting a feature.")
+                else:
+                    lines.append(TRIVIAL_RULE + " Code edits are blocked until a plan is approved. " + CLI_HINT)
         else:
             approvals = self.approvals(slug)
             states = ", ".join("%s=%s" % (s, self.stage_state(slug, s, approvals)) for s in STAGES)
@@ -314,7 +421,8 @@ class Project(object):
                 if st == "stale":
                     action = "%s.md changed after approval; ask the user to re-approve with " \
                              "`sdlc approve %s`" % (stage, stage)
-                line += " Code gate CLOSED. Next: %s (skill %s)." % (action, STAGE_SKILL[stage])
+                if not sess.get("fasttrack"):
+                    line += " Code gate CLOSED. Next: %s (skill %s)." % (action, STAGE_SKILL[stage])
                 if stage in DESIGN_STAGES and st in ("draft", "stale") and self.design_on():
                     review = self.design_review(slug, stage)
                     if review and review["current"]:
@@ -339,7 +447,10 @@ class Project(object):
         return "\n".join(lines)
 
     def last_verify(self, sid):
-        """The newest verify-pass/verify-fail audit entry of a session, or None."""
+        """Prefer the session result. Only read an audit entry for older installations."""
+        check = self.session(sid).get("verification")
+        if check:
+            return {"ok": check["ok"], "at": check["at"], "report": None}
         try:
             with open(os.path.join(self.state, "audit.log"), "rb") as f:
                 f.seek(0, os.SEEK_END)
@@ -354,12 +465,13 @@ class Project(object):
                 continue
             if entry.get("event") in ("verify-pass", "verify-fail") and entry.get("session") == sid:
                 return {"ok": entry["event"] == "verify-pass", "at": entry.get("at"),
-                        "report": entry.get("report")}
+                        "report": None}
         return None
 
-    def state_dict(self, sid=None):
+    def state_dict(self, sid=None, snapshot=None):
         """Machine-readable status for UIs (hooks/ui.tsx). Read-only."""
-        slug = self.active()
+        slug = self.active(sid)
+        snapshot = snapshot or Snapshot(self)
         out = {"enabled": True, "root": self.root, "active": slug, "stage": None,
                "stage_state": None, "stage_label": None, "next_skill": None, "code_gate": "closed",
                "artifact": None, "stages": {}, "features": [], "tests_locked": self.tests_locked(),
@@ -367,6 +479,7 @@ class Project(object):
                "verify": {"commands": self.cfg["verify"], "last": self.last_verify(sid) if sid else None},
                "design_review": "advisory" if self.design_on() else "off", "design": None,
                "review": None, "security": None, "pr": None}
+        out["verify"]["current"] = verification_current(self, self.session(sid) if sid else {}, snapshot)
         if slug:
             approvals = self.approvals(slug)
             for s in STAGES:
@@ -384,18 +497,17 @@ class Project(object):
                 out["artifact"] = out["stages"][stage]["path"]
             if stage in DESIGN_STAGES:
                 out["design"] = self.design_review(slug, stage)
-            changes = {}  # one fingerprint per base commit the reviews read
             for kind, _ in REVIEWERS:
                 review = self.feature_value(slug, kind)
                 if not review:
                     continue
-                # A review covers the change it read: any later code change makes it stale.
+                # Only a review of the current code, requirements and policy can be reused.
                 current = False
                 if stage == "build":
-                    base = review.get("base") or base_ref(self)
-                    if base not in changes:
-                        changes[base] = fingerprint(self, base)
-                    current = review.get("change") == changes[base]
+                    base = review.get("base")
+                    current = bool(base and review.get("change") and
+                                   review.get("inputs") == review_inputs(self, slug) and
+                                   review["change"] == snapshot.change(base))
                 out[kind] = {"verdict": review.get("verdict"), "at": review.get("at"), "current": current}
             out["pr"] = self.feature_value(slug, "pr")
         for f in self.features():
@@ -427,7 +539,7 @@ def pre_context(context):
     emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": context}})
 
 
-def load_hook():
+def load_hook(name):
     try:
         data = json.load(sys.stdin)
     except ValueError:
@@ -436,14 +548,17 @@ def load_hook():
     root = find_root(start) or find_root(os.environ.get("CLAUDE_PROJECT_DIR"))
     if not root:
         sys.exit(0)  # SDLC not enabled in this repository
-    return data, Project(root)
+    try:
+        return data, Project(root)
+    except ConfigError as exc:
+        config_failure(name, exc, data)
 
 
 def code_gate(p, sid):
     """Return None when code edits are allowed, otherwise the reason they are not."""
     if p.session(sid).get("fasttrack"):
         return None
-    slug = p.active()
+    slug = p.active(sid)
     if not slug:
         return "No active SDLC feature. " + TRIVIAL_RULE
     stage, st = p.current_stage(slug)
@@ -1061,17 +1176,36 @@ APP_NOTES = re.compile(r"^(?:\s*<system-reminder>.*?</system-reminder>)+", re.S)
 AGENT_CLI = [r"\bclaude(?:-code)?\b", r"\bcodex\b"]
 
 
-def handle_user_command(p, sid, line):
-    m = USER_CMD.match(line)
+def user_line(prompt):
+    """Only a standalone message is a command, including after desktop reminders."""
+    lines = APP_NOTES.sub("", prompt or "", count=1).strip().splitlines()
+    return lines[0] if len(lines) == 1 else ""
+
+
+def invalidate_after(approvals, stage):
+    later = [s for s in STAGES[STAGES.index(stage) + 1:] if s in approvals]
+    for key in later:
+        del approvals[key]
+    return later
+
+
+def handle_user_command(p, sid, line, require_shown=False):
+    m = USER_CMD.fullmatch(line)
     if not m:
         return None
     verb, rest = m.group(1).lower(), (m.group(2) or "").strip()
     args = rest.split()
+    if ((verb in ("done", "status") and args) or
+            (verb == "unlock" and rest.lower() != "tests") or
+            (verb == "feature" and len(args) != 1) or
+            (verb == "skip" and len(args) < 2) or
+            (verb == "trivial" and len(args) > 1 and args[0].lower() in ("off", "end", "stop"))):
+        return "[SDLC] Invalid command arguments. No action was performed. Show the command usage."
     user = who()
 
     if verb == "approve":
         stage = args[0].lower() if args else ""
-        slug = p.active()
+        slug = p.active(sid)
         bound = len(args) == 5 and args[1] == "--feature" and args[3] == "--sha256"
         if len(args) > 1 and not bound:
             return "[SDLC] Approval failed: invalid approval arguments. Refresh the card or type `sdlc approve <stage>`."
@@ -1090,15 +1224,18 @@ def handle_user_command(p, sid, line):
                 return ("[SDLC] Approval failed: %s must be approved first "
                         "(it is %s). Tell the user." % (prev, p.stage_state(slug, prev, approvals)))
         digest = sha256_file(path)
-        if bound and args[4] != digest:
-            return "[SDLC] Approval failed: the document changed. Refresh the card; nothing was approved."
+        shown = p.session(sid).get("shown")
         old = approvals.get(stage)
-        invalidated = []
-        if old and old.get("sha256") != digest:
-            for later in STAGES[STAGES.index(stage) + 1:]:
-                if later in approvals:
-                    invalidated.append(later)
-                    del approvals[later]
+        if old and old.get("sha256") == digest and (not bound or args[4] == digest):
+            return "[SDLC] This version of %s.md is already approved." % stage
+        if require_shown and not bound and (not shown or shown["stage"] != stage):
+            return ("[SDLC] Approval failed: this session has not shown the pending %s.md. "
+                    "Show the current document and ask the user to confirm it." % stage)
+        if ((bound and args[4] != digest) or
+                (not bound and shown and shown["stage"] == stage and
+                 (shown["feature"] != slug or shown["sha256"] != digest))):
+            return "[SDLC] Approval failed: the document changed. Refresh the card; nothing was approved."
+        invalidated = invalidate_after(approvals, stage)
         approvals[stage] = {"sha256": digest, "by": user, "at": now()}
         p.save_approvals(slug, approvals)
         p.audit("approve", feature=slug, stage=stage, by=user, sha256=digest)
@@ -1111,13 +1248,18 @@ def handle_user_command(p, sid, line):
 
     if verb == "skip":
         stage = args[0].lower() if args else ""
-        reason = " ".join(args[1:]) or "not given"
-        slug = p.active()
+        reason = " ".join(args[1:])
+        slug = p.active(sid)
         if stage not in SKIPPABLE:
             return "[SDLC] Only `sdlc skip spec <reason>` is allowed. Tell the user."
         if not slug or p.stage_state(slug, "intent") != "approved":
             return "[SDLC] Skip failed: the intent must be approved first. Tell the user."
         approvals = p.approvals(slug)
+        if approvals.get(stage, {}).get("skipped"):
+            return "[SDLC] The spec was already skipped. No approvals changed."
+        if p.current_stage(slug)[0] != stage:
+            return "[SDLC] Skip failed: only a pending spec can be skipped."
+        invalidate_after(approvals, stage)
         approvals[stage] = {"skipped": True, "reason": reason, "by": user, "at": now()}
         p.save_approvals(slug, approvals)
         p.audit("skip", feature=slug, stage=stage, by=user, reason=reason)
@@ -1147,22 +1289,24 @@ def handle_user_command(p, sid, line):
 
     if verb == "feature":
         slug = args[0] if args else ""
-        if not re.match(r"^[a-z0-9][a-z0-9-]{0,62}$", slug):
+        if not SLUG.fullmatch(slug):
             return "[SDLC] Usage: `sdlc feature <slug>` (lowercase, digits, dashes). Tell the user."
-        p.set_active(slug)
+        if p.is_done(slug):
+            return "[SDLC] This feature is already closed. Select an open feature."
+        p.set_active(slug, sid)
         p.audit("activate", feature=slug, by=user)
         exists = os.path.isfile(os.path.join(p.fdir(slug), "intent.md"))
         return "[SDLC] Active feature set to `%s` by the user.%s" % (
             slug, "" if exists else " It has no intent.md yet: run `sdlc new %s` (skill ai-sdlc:intent)." % slug)
 
     if verb == "done":
-        slug = p.active()
+        slug = p.active(sid)
         if not slug:
             return "[SDLC] Nothing to close: no active feature."
         approvals = p.approvals(slug)
         approvals["done"] = {"by": user, "at": now()}
         p.save_approvals(slug, approvals)
-        p.set_active(None)
+        p.set_active(None, sid)
         p.audit("done", feature=slug, by=user)
         return "[SDLC] The user closed feature `%s`. Remind them to commit approvals.json." % slug
 
@@ -1201,23 +1345,42 @@ def base_commit(p):
         rc, out = git(p.root, "rev-parse", "--verify", "-q", "HEAD")
         if rc == 0 and out.strip():
             return out.decode().strip()
+        return "EMPTY"
     return base
+
+
+class Snapshot:
+    """Share Git queries only within one read. Never reuse this across edits or checks."""
+    def __init__(self, project):
+        self.project = project
+        self._base = None
+        self._changes = {}
+
+    def base(self):
+        if self._base is None:
+            self._base = base_commit(self.project)
+        return self._base
+
+    def change(self, base):
+        if base not in self._changes:
+            self._changes[base] = fingerprint(self.project, base)
+        return self._changes[base]
 
 
 def fingerprint(p, base="HEAD"):
     """Hash of code files that differ from `base` in the work tree; None when not a git repo."""
-    rc, _ = git(p.root, "rev-parse", "--is-inside-work-tree")
+    rc, top = git(p.root, "rev-parse", "--show-toplevel")
     if rc != 0:
         return None
     names = set()
-    rc, out = git(p.root, "diff", "--name-only", "-z", base)
-    if rc != 0:
-        rc, out = git(p.root, "ls-files", "-m", "-z")
-    names.update(n.decode() for n in out.split(b"\0") if n)
-    _, out = git(p.root, "ls-files", "-o", "--exclude-standard", "-z")
-    names.update(n.decode() for n in out.split(b"\0") if n)
-    _, top = git(p.root, "rev-parse", "--show-toplevel")
-    top = top.decode().strip() or p.root
+    tracked = (("ls-files", "--full-name", "-z", "--", ".") if base == "EMPTY" else
+               ("diff", "--no-relative", "--no-renames", "--name-only", "-z", base, "--", "."))
+    for args in (tracked, ("ls-files", "--full-name", "-o", "--exclude-standard", "-z", "--", ".")):
+        rc, out = git(p.root, *args)
+        if rc:
+            raise RuntimeError("Cannot determine changes against %s. Check Git history." % base)
+        names.update(os.fsdecode(n) for n in out.split(b"\0") if n)
+    top = os.fsdecode(top.rstrip(b"\n"))
     h = hashlib.sha256()
     count = 0
     for name in sorted(names):
@@ -1225,52 +1388,78 @@ def fingerprint(p, base="HEAD"):
         if rel is None or p.classify(rel) in ("state", "approvals", "artifact", "docs"):
             continue
         count += 1
-        h.update(rel.encode() + b"\0")
+        h.update(os.fsencode(rel) + b"\0")
         full = os.path.join(p.root, rel)
         if os.path.isfile(full):
+            h.update(b"x" if os.stat(full).st_mode & 0o111 else b"-")
             h.update(sha256_file(full).encode())
         else:
             h.update(b"<deleted>")
     return h.hexdigest() if count else "clean"
 
 
-def run_verify(p):
+def run_verify(p, show_output=False):
     """Run configured verify commands. Returns (ok, report)."""
     for cmd in p.cfg["verify"]:
         try:
-            r = subprocess.run(cmd, shell=True, cwd=p.root, capture_output=True, text=True,
+            r = subprocess.run(cmd, shell=True, cwd=p.root, capture_output=True, text=True, errors="replace",
                                timeout=p.cfg["verify_timeout_sec"])
         except subprocess.TimeoutExpired:
             return False, "`%s` timed out after %ss." % (cmd, p.cfg["verify_timeout_sec"])
+        tail = "\n".join((r.stdout + "\n" + r.stderr).strip().splitlines()[-60:])[-6000:]
         if r.returncode != 0:
-            tail = "\n".join((r.stdout + "\n" + r.stderr).strip().splitlines()[-60:])
             return False, "`%s` exited with %d:\n%s" % (cmd, r.returncode, tail)
+        if show_output:
+            print("$ " + cmd)
+            if tail:
+                print(tail)
     return True, "passed: " + " && ".join(p.cfg["verify"])
 
 
 # ------------------------------------------------------------------------- hooks
 
 
-def hook_prompt(data, p):
-    sid = data.get("session_id")
+def remember_pending(p, sid):
+    """Pin the pending version seen by this chat. Caller holds the state lock."""
+    if not sid:
+        return
+    slug = p.active(sid)
     sess = p.session(sid)
-    if "baseline_fp" not in sess:
-        sess["baseline_fp"] = fingerprint(p)
+    before = dict(sess)
+    if slug:
+        sess["active"] = slug
+        stage, state = p.current_stage(slug)
+        if state in ("draft", "stale"):
+            sess["shown"] = {"feature": slug, "stage": stage,
+                             "sha256": sha256_file(os.path.join(p.fdir(slug), stage + ".md"))}
+        else:
+            sess.pop("shown", None)
+    if sess != before:
         p.save_session(sid, sess)
-    parts = []
-    first_line = APP_NOTES.sub("", data.get("prompt") or "", count=1).strip().splitlines()[:1]
-    command = USER_CMD.match(first_line[0]) if first_line else None
-    if command and command.group(1).lower() == "status":
-        # Nothing for the model to do: show the status without a turn. As the first message
-        # of a new desktop session it also starts the session, and with it the SDLC bar.
-        emit({"decision": "block", "reason": p.status(sid, verbose=True)})
-    if first_line:
-        msg = handle_user_command(p, sid, first_line[0])
-        if msg:
-            parts.append(msg)
-    parts.append(p.status(sid, verbose=bool(parts)))
-    emit({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                 "additionalContext": "\n".join(parts)}})
+
+
+def prompt_result(p, sid, line, resolve=None, codex=False):
+    """Resolve and apply a guarded action under the same lock as typed commands."""
+    with p.transaction():
+        sess = p.session(sid)
+        if "baseline_base" not in sess:
+            base = base_commit(p)
+            sess.update(baseline_base=base, baseline_fp=fingerprint(p, base))
+            p.save_session(sid, sess)
+        line, message = resolve(p, sid, line) if resolve else (line, None)
+        status = bool(re.fullmatch(r"sdlc\s+status", line, re.I))
+        response = handle_user_command(p, sid, line, require_shown=codex) if line and not status else None
+        remember_pending(p, sid)
+        parts = [part for part in (response, message) if part]
+        parts.append(p.status(sid, verbose=bool(parts) or status, codex=codex))
+        return status, "\n".join(parts)
+
+
+def hook_prompt(data, p):
+    status, context = prompt_result(p, data.get("session_id"), user_line(data.get("prompt")))
+    if status:
+        emit({"decision": "block", "reason": context})
+    emit({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}})
 
 
 def hook_pre_edit(data, p):
@@ -1286,9 +1475,10 @@ def hook_pre_edit(data, p):
     if decision == "allow":
         m = re.match(r"^%s/([a-z0-9][a-z0-9-]*)/intent\.md$" % re.escape(p.art_rel), rel)
         if m:
-            active = p.active()
-            if not active or p.is_done(active):
-                p.set_active(m.group(1))
+            active = p.active(sid)
+            if not active:
+                with p.transaction():
+                    p.set_active(m.group(1), sid)
                 pre_context("[SDLC] `%s` is now the active feature." % m.group(1))
             elif active != m.group(1):
                 pre_context("[SDLC] Active feature is still `%s`. To switch, the user types "
@@ -1346,14 +1536,18 @@ def off_plan_note(p, rel, sid):
     if p.classify(rel) not in ("code", "test"):
         return None
     sess = p.session(sid)
-    slug = p.active()
+    slug = p.active(sid)
     if sess.get("fasttrack") or not slug or p.current_stage(slug)[0] != "build":
         return None
     entries = planned_files(p, slug)
     if not entries or in_plan(rel, entries) or rel in sess.get("off_plan", []):
         return None
-    sess["off_plan"] = sess.get("off_plan", []) + [rel]
-    p.save_session(sid, sess)
+    with p.transaction():
+        sess = p.session(sid)
+        if rel in sess.get("off_plan", []):
+            return None
+        sess["off_plan"] = sess.get("off_plan", []) + [rel]
+        p.save_session(sid, sess)
     p.audit("off-plan", feature=slug, path=rel)
     return ("[SDLC] %s is not in *Files affected* of the approved plan.md of `%s`. The edit goes "
             "ahead, but the diff and the plan now differ. If the file belongs to the change, add it "
@@ -1365,12 +1559,12 @@ def hook_pre_bash(data, p):
     cmd = (data.get("tool_input") or {}).get("command") or ""
     sid = data.get("session_id")
     if STATE_REF.search(cmd) and not reads_only(cmd):
-        p.audit("gate-deny", tool="Bash", command=cmd[:300], reason="sdlc state")
+        p.audit("gate-deny", tool="Bash", reason="sdlc state")
         pre_decision("deny", "SDLC state (.sdlc/, approvals.json) is managed by hooks: shell commands "
                              "may only read it (cat, grep, jq, sed -n, git log/show) and must not run "
                              "the hook scripts. Use the `sdlc` CLI (status, new, lock-tests) or ask the user.")
     if NESTED_USER_CMD.search(cmd) and gated_pattern(cmd, AGENT_CLI):
-        p.audit("gate-deny", tool="Bash", command=cmd[:300], reason="nested user command")
+        p.audit("gate-deny", tool="Bash", reason="nested user command")
         pre_decision("deny", "User-only `sdlc` commands count only when the user types them in this "
                              "chat; sending one through another agent session is blocked. Ask the user.")
     cwd = data.get("cwd") or p.root
@@ -1383,7 +1577,7 @@ def hook_pre_bash(data, p):
             pattern = gated_pattern(cmd, [g for g in p.cfg["gated_commands"] if not re.search(g, "git push")])
     if pattern:
         decision = "deny" if p.cfg["gated_command_decision"] == "deny" else "ask"
-        p.audit("gate-" + decision, tool="Bash", command=cmd[:300], reason=pattern)
+        p.audit("gate-" + decision, tool="Bash", reason=pattern)
         pre_decision(decision, "SDLC deploy gate: `%s` needs explicit user approval. Make sure "
                                "verification passed and the PR review (skill ai-sdlc:review) is done." % cmd[:120])
     scratch = data.get("scratchpad_dir")
@@ -1404,7 +1598,7 @@ def hook_pre_bash(data, p):
             continue
         if decision == "ask":
             pre_decision("ask", reason)
-        p.audit("gate-deny", tool="Bash", command=cmd[:300], path=rel, reason=reason)
+        p.audit("gate-deny", tool="Bash", path=rel, reason=reason)
         pre_decision("deny", reason + " Prefer the Edit/Write tools for file changes.")
     sys.exit(0)
 
@@ -1414,11 +1608,7 @@ def hook_post_edit(data, p):
     path = ti.get("file_path") or ti.get("notebook_path")
     rel = p.rel(path, data.get("cwd")) if path else None
     if rel and p.classify(rel) in ("code", "test", "protected"):
-        sid = data.get("session_id")
-        sess = p.session(sid)
-        if not sess.get("dirty"):
-            sess["dirty"] = True
-            p.save_session(sid, sess)
+        p.mark_dirty(data.get("session_id"))
     sys.exit(0)
 
 
@@ -1434,42 +1624,61 @@ PR_TOOL = re.compile(r"^mcp__.*(?:create|save|open)_?(?:pull|merge)_?request", r
 PR_URL = re.compile(r"https?://[^\s\"'<>()\[\]\\]+/(?:pull|merge_requests)/\d+")
 
 
-def record_review(p, data, text):
+def review_inputs(p, slug, stage="build"):
+    """Include the requirements and policy the independent reader evaluated."""
+    approvals = p.approvals(slug)
+    files = [os.path.join(p.root, name) for name in
+             ("REVIEW.md", "AGENTS.md", "AGENTS.override.md", "CLAUDE.md", CONFIG_NAME)]
+    inputs = []
+    for name in STAGES:
+        approval = approvals.get(name, {})
+        inputs.append((name, approval.get("sha256"), approval.get("skipped"), approval.get("reason")))
+        if not approval.get("skipped"):
+            files.append(os.path.join(p.fdir(slug), name + ".md"))
+        if name == stage:
+            break
+    return digest_json([slug, stage, inputs, [sha256_file(f) if os.path.isfile(f) else None for f in files]])
+
+
+def record_review(p, data, text, saved=None):
     """Keep a reviewer's verdict with the change it read, for the SDLC bar."""
-    slug = p.active()
+    slug = p.active(data.get("session_id"))
     agent = data.get("agent_type") or ""
     lines = [line for line in (text or "").splitlines() if VERDICT.search(line)]
-    if not slug or not lines:
+    if not slug or not lines or (saved and saved["slug"] != slug):
         return
     # The last verdict line decides; a line that names both reads as changes required.
     verdict = "changes" if "CHANGES REQUIRED" in lines[-1] else "ready"
     if DESIGN_REVIEWER.search(agent):
-        record_design_review(p, slug, verdict, text, data.get("session_id"))
+        record_design_review(p, slug, verdict, text, data.get("session_id"), saved)
         return
     kind = next((kind for kind, pattern in REVIEWERS if pattern.search(agent)), None)
     if not kind:
         return
-    base = base_commit(p)
-    p.set_feature_value(slug, kind, {"verdict": verdict, "at": now(), "base": base,
-                                     "change": fingerprint(p, base)})
+    if saved is None:
+        base = base_commit(p)
+        saved = {"base": base, "inputs": review_inputs(p, slug), "change": fingerprint(p, base)}
+    p.set_feature_value(slug, kind, dict(saved, verdict=verdict, at=now()))
     p.audit("review", feature=slug, kind=kind, verdict=verdict, session=data.get("session_id"))
 
 
-def record_design_review(p, slug, verdict, text, sid):
+def record_design_review(p, slug, verdict, text, sid, saved=None):
     """Keep a design verdict with the hash of the artifact it read. Only the artifact that waits
     for approval counts, and only when the reviewer's `Artifact:` line, if any, names it."""
     stage, st = p.current_stage(slug)
     named = DESIGN_ARTIFACT.search(text)
     if stage not in DESIGN_STAGES or st not in ("draft", "stale") or (named and named.group(1) != stage):
         return
-    digest = sha256_file(os.path.join(p.fdir(slug), stage + ".md"))
-    p.set_feature_value(slug, "design", {"stage": stage, "sha256": digest, "verdict": verdict, "at": now()})
+    if saved is None:
+        saved = {"stage": stage, "sha256": sha256_file(os.path.join(p.fdir(slug), stage + ".md")),
+                 "inputs": review_inputs(p, slug, stage)}
+    p.set_feature_value(slug, "design", dict(saved, verdict=verdict, at=now()))
     p.audit("review", feature=slug, kind="design", stage=stage, verdict=verdict, session=sid)
 
 
 def record_pr(p, data):
     """Keep the URL of a PR (or MR) the agent opened for the active feature."""
-    slug = p.active()
+    slug = p.active(data.get("session_id"))
     tool = data.get("tool_name") or ""
     command = (data.get("tool_input") or {}).get("command") or ""
     if not slug or not (PR_TOOL.search(tool) or (tool == "Bash" and PR_CREATE.search(command))):
@@ -1485,7 +1694,7 @@ def plan_mode_context(p, sid):
     """What a plan accepted in plan mode means for the SDLC stage, or None."""
     if p.session(sid).get("fasttrack"):
         return None
-    slug = p.active()
+    slug = p.active(sid)
     if not slug:
         return "[SDLC] Accepting a plan in plan mode does not open the code gate. " + TRIVIAL_RULE
     stage, _ = p.current_stage(slug)
@@ -1520,42 +1729,72 @@ def hook_subagent_stop(data, p):
     sys.exit(0)
 
 
-def hook_stop(data, p):
+def verify_policy(cfg):
+    return digest_json([cfg["verify"], cfg["verify_timeout_sec"]])
+
+
+def verification_current(p, sess, snapshot):
     if not p.cfg["verify"]:
-        sys.exit(0)
+        return False
+    check = sess.get("verification")
+    return bool(check and check["ok"] and check["policy"] == verify_policy(p.cfg)
+                and check["change"] is not None and snapshot.change(check["base"]) == check["change"])
+
+
+def verify(p, sid, automatic=False, force=False):
+    """Share check results between the CLI and Stop. Never hold the state lock over a build."""
+    if not p.cfg["verify"]:
+        return (None, "") if automatic else (False, "No verification commands configured.")
+    with p.transaction("verify-" + digest_json(sid)):
+        snap = Snapshot(p)
+        sess = p.session(sid)
+        check = sess.get("verification")
+        base = sess.get("baseline_base") or (check and check["base"]) or snap.base()
+        change = snap.change(base)
+        policy = verify_policy(p.cfg)
+        if not force and verification_current(p, sess, snap):
+            return (None, "") if automatic else (True, "Already verified this version. Use --force to rerun.")
+        previous_failure = (check and not check["ok"]) or "last_fail_fp" in sess
+        if automatic and change is None and check and check["ok"] and not sess.get("dirty"):
+            return None, ""
+        if automatic and not previous_failure and not check:
+            unchanged = (change == sess.get("baseline_fp", "clean") if change is not None
+                         else not sess.get("dirty"))
+            if unchanged and not (sess.get("dirty") and "baseline_base" not in sess):
+                return None, ""
+        same = check and (check["base"], check["change"], check["policy"]) == (base, change, policy)
+        attempts = check["attempts"] if same else 0
+        if automatic and attempts >= MAX_STOP_RETRIES:
+            return None, ("SDLC: verification is still failing after %d attempts. "
+                          "Do not treat this task as done." % MAX_STOP_RETRIES)
+        ok, report = run_verify(p, show_output=not automatic)
+        if fingerprint(p, base) != change or verify_policy(load_config(p.root)) != policy:
+            ok, report = False, "Inputs changed while checks ran. Verify the updated files again."
+        record = {"base": base, "change": change, "policy": policy, "ok": ok, "at": now(),
+                  "attempts": 0 if ok else attempts + 1}
+        with p.transaction():
+            sess = p.session(sid)
+            sess["verification"] = record
+            if ok:
+                sess["dirty"] = False
+            for key in ("last_pass_fp", "last_fail_fp", "fail_count", "last_pass_base", "last_pass_change"):
+                sess.pop(key, None)
+            p.save_session(sid, sess)
+            p.audit("verify-pass" if ok else "verify-fail", session=sid)
+        return ok, report
+
+
+def hook_stop(data, p):
     sid = data.get("session_id")
-    sess = p.session(sid)
-    fp = fingerprint(p)
-    if fp is None:
-        changed = bool(sess.get("dirty"))
-    else:
-        changed = fp != "clean" and fp != sess.get("baseline_fp") and fp != sess.get("last_pass_fp")
-    if not changed:
-        if "last_fail_fp" not in sess:
-            sys.exit(0)
-        # The last run failed and the fix is already committed (or reverted): check again, or
-        # the old failure stays the session's last result. A clean tree is keyed by its commit
-        # so the retry limit counts per commit.
-        if fp == "clean":
-            rc, head = git(p.root, "rev-parse", "HEAD")
-            fp = "clean@" + head.decode().strip() if rc == 0 else fp
-    if fp is not None and fp == sess.get("last_fail_fp") and sess.get("fail_count", 0) >= MAX_STOP_RETRIES:
-        emit({"systemMessage": "SDLC: verification is still failing after %d attempts; stopping so "
-                               "a human can look. Do not treat this task as done." % MAX_STOP_RETRIES})
-    ok, report = run_verify(p)
+    with p.transaction():
+        remember_pending(p, sid)
+    ok, report = verify(p, sid, automatic=True)
+    if ok is None:
+        if report:
+            emit({"systemMessage": report})
+        sys.exit(0)
     if ok:
-        # The change against a fixed base commit, so a commit keeps the pass current.
-        base = base_commit(p)
-        sess.update({"last_pass_fp": fp, "last_pass_base": base, "last_pass_change": fingerprint(p, base),
-                     "dirty": False, "fail_count": 0})
-        sess.pop("last_fail_fp", None)
-        p.save_session(sid, sess)
-        p.audit("verify-pass", session=sid)
         emit({"systemMessage": "SDLC verify " + report})
-    sess["fail_count"] = sess.get("fail_count", 0) + 1 if fp == sess.get("last_fail_fp") else 1
-    sess["last_fail_fp"] = fp
-    p.save_session(sid, sess)
-    p.audit("verify-fail", session=sid, report=report[:500])
     emit({"decision": "block",
           "reason": "SDLC Definition of Done not met. Verification failed: %s\n\nFix the cause "
                     "(not the tests), re-run the checks yourself, then finish." % report})
@@ -1601,13 +1840,27 @@ def template_diff(p):
 
 
 def cli(argv):
-    root = find_root(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()) or find_root(os.getcwd())
+    root = find_root(os.getcwd()) or find_root(os.environ.get("CLAUDE_PROJECT_DIR"))
     verb = argv[0] if argv else "status"
+    if verb == "doctor":
+        from sdlc_doctor import doctor
+        return doctor(argv[1:], root, load_config)
     if verb == "chat":
         import codex_ui
         return codex_ui.chat(Project(root) if root else None, argv[1:])
+    sid = None
+    if "--session" in argv:
+        index = argv.index("--session")
+        if (index + 1 == len(argv) or argv.count("--session") != 1 or
+                not re.fullmatch(r"[a-zA-Z0-9_.][a-zA-Z0-9_.-]*", argv[index + 1])):
+            print("Expected --session ID", file=sys.stderr)
+            return 2
+        sid = argv[index + 1]
+        argv = argv[:index] + argv[index + 2:]
+    if verb in ("state", "status", "features", "template-diff", "lock-tests") and argv[1:]:
+        print("Unexpected arguments for sdlc " + verb, file=sys.stderr)
+        return 2
     if verb == "state":
-        sid = argv[argv.index("--session") + 1] if "--session" in argv[:-1] else None
         print(json.dumps(Project(root).state_dict(sid) if root else {"enabled": False},
                          ensure_ascii=False))
         return 0
@@ -1617,8 +1870,15 @@ def cli(argv):
         return 1
     p = Project(root)
 
+    if verb == "verify":
+        if argv[1:] not in ([], ["--force"]):
+            print("Usage: sdlc verify [--session ID] [--force]", file=sys.stderr)
+            return 2
+        ok, report = verify(p, sid or os.environ.get("CODEX_THREAD_ID"), force="--force" in argv)
+        print(report)
+        return 0 if ok else 1
     if verb == "status":
-        print(p.status(verbose=True))
+        print(p.status(sid, verbose=True))
         return 0
     if verb == "template-diff":
         gaps = template_diff(p)
@@ -1626,41 +1886,45 @@ def cli(argv):
               "%s and REVIEW.md have everything the init templates have." % CONFIG_NAME)
         return 0
     if verb == "features":
-        active = p.active()
+        active = p.active(sid)
         for f in p.features():
             stage, st = p.current_stage(f)
             print("%s %-30s stage=%s%s%s" % ("*" if f == active else " ", f, stage,
                                               " (%s)" % st if st else "", " done" if p.is_done(f) else ""))
         return 0
     if verb == "new":
-        if len(argv) < 2 or not re.match(r"^[a-z0-9][a-z0-9-]{0,62}$", argv[1]):
+        if (len(argv) not in (2, 3) or not SLUG.fullmatch(argv[1])
+                or (len(argv) == 3 and argv[2] not in ("feature", "bugfix", "incident"))):
             print("Usage: sdlc new <slug> [feature|bugfix|incident]  (slug: lowercase, digits, dashes)")
             return 2
         slug, kind = argv[1], (argv[2] if len(argv) > 2 else "feature")
         dest = os.path.join(p.fdir(slug), "intent.md")
-        if os.path.exists(dest):
-            print("%s already exists." % p.rel(dest))
-            return 1
         os.makedirs(p.fdir(slug), exist_ok=True)
         with open(TEMPLATE_INTENT, encoding="utf-8") as f:
             text = f.read()
         text = (text.replace("{{feature}}", slug).replace("{{author}}", who())
                 .replace("{{created}}", now()).replace("{{type}}", kind))
-        with open(dest, "w", encoding="utf-8") as f:
-            f.write(text)
-        active = p.active()
-        if not active or p.is_done(active) or active == slug:
-            p.set_active(slug)
-            note = "Active feature: %s." % slug
-        else:
-            note = "Active feature is still `%s`; the user switches with `sdlc feature %s`." % (active, slug)
+        with p.transaction():
+            active = p.session(sid).get("active") if sid else p.active()
+            if active and p.is_done(active):
+                active = None
+            if os.path.exists(dest):
+                print("%s already exists." % p.rel(dest))
+                return 1
+            with open(dest, "x", encoding="utf-8") as f:
+                f.write(text)
+            if not active or active == slug:
+                p.set_active(slug, sid)
+                note = "Active feature: %s." % slug
+            else:
+                note = "Active feature is still %s. Switch with sdlc feature %s." % (active, slug)
         print("Created %s. %s" % (p.rel(dest), note))
         return 0
     if verb == "lock-tests":
-        os.makedirs(p.state, exist_ok=True)
-        with open(os.path.join(p.state, "tests-locked"), "w") as f:
-            f.write(now() + "\n")
-        p.audit("lock-tests")
+        with p.transaction():
+            with open(os.path.join(p.state, "tests-locked"), "w") as f:
+                f.write(now() + "\n")
+            p.audit("lock-tests")
         print("Test files locked. Only the user can unlock them (`sdlc unlock tests` in chat).")
         return 0
     if verb in USER_ONLY:
@@ -1668,7 +1932,7 @@ def cli(argv):
               % (verb, verb))
         return 1
     print("Usage: sdlc <status|state [--session ID]|chat [--session ID]|features|new <slug> [type]|lock-tests"
-          "|template-diff>")
+          "|template-diff|verify [--session ID] [--force]|doctor>")
     return 2
 
 
@@ -1697,8 +1961,8 @@ def hook_failed(p, name, exc):
 
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "hook":
-        data, p = load_hook()
         name = sys.argv[2]
+        data, p = load_hook(name)
         handler = {"prompt": hook_prompt, "pre-edit": hook_pre_edit, "pre-bash": hook_pre_bash,
                    "post-edit": hook_post_edit, "post-tool": hook_post_tool,
                    "subagent-stop": hook_subagent_stop, "stop": hook_stop}.get(name)
@@ -1711,7 +1975,11 @@ def main():
                 hook_failed(p, name, exc)
         sys.exit(0)
     if len(sys.argv) >= 2 and sys.argv[1] == "cli":
-        sys.exit(cli(sys.argv[2:]))
+        try:
+            sys.exit(cli(sys.argv[2:]))
+        except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            print("SDLC: %s" % exc, file=sys.stderr)
+            sys.exit(2)
     print(__doc__)
     sys.exit(2)
 

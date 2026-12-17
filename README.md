@@ -7,9 +7,9 @@ A plugin (`ai-sdlc`) for Claude Code and local Codex clients that follows the
 [AI-native SDLC playbook](https://academy.claude.com/courses/ai-native-sdlc-playbook/introduction):
 
 **Intent → Spec → Plan → Build → Verify → Review → Maintain**, with human approval gates
-that are enforced by enabled, trusted lifecycle hooks. The agent cannot edit code until you
-approve the plan, cannot approve for you, and cannot finish a turn that breaks your verify
-commands.
+enforced by enabled, trusted lifecycle hooks. They block covered code edits until you
+approve a plan or explicitly select the trivial-change path. A failed verification sends
+the agent back to the task. Repeated failures stop at the retry limit and remain visible.
 
 ## Quick start: Claude Code
 
@@ -40,8 +40,12 @@ adapter and shares the workflow skills and Python gatekeeper with Claude Code.
 
 Codex uses `AGENTS.md` and an inline interactive status block in chat
 (`$ai-sdlc:status` or `sdlc status`) on clients with inline visualization support.
-The block has HTML buttons that request actions through the chat. Cards are snapshots
-refreshed in subsequent responses; clients without this support have a text fallback.
+Routine updates stay brief. At decisions and on request, the card offers buttons that
+send guarded messages through chat. Use `sdlc chat --session ID --text` in terminals.
+Run `/absolute/path/to/claude-sdlc/plugins/ai-sdlc/bin/sdlc doctor` from the target
+project to check the selected CLI, enabled skills, package version and all six hooks.
+Use `--desktop` for the bundled macOS ChatGPT CLI or `--codex PATH` for a specific build.
+Recheck trust after an update. Cloud orchestration skips local plugin command hooks.
 Protected edits and gated deploys
 are denied and must be done by the user outside the agent: Codex hooks do not support
 interactive `ask` decisions. The Claude status bar is available only in Claude Code.
@@ -103,7 +107,12 @@ The review is advice, not a gate: `sdlc approve spec` works without it. Set
 comes from the Goldfish review of Google's
 [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model).
 
-## User commands (type them as a chat message)
+## User commands
+
+Send one command per chat message. Keep explanations and questions in separate messages.
+The selected feature belongs to the session in this checkout. Choose it explicitly when
+several features are open. Approvals belong to the feature. Test locks apply to the whole
+project. Skipping a pending spec requires a reason and clears any prior plan approval.
 
 ```
 sdlc approve intent|spec|plan   approve the current artifact
@@ -149,9 +158,9 @@ verify passes. A review counts while the code it read is unchanged: the `Subagen
 keeps the verdict line (`READY FOR HUMAN REVIEW` or `CHANGES REQUIRED`) of `sdlc-reviewer` and
 of `sdlc-security-reviewer`, each with a hash of the code as it differs from a fixed base
 commit: where the feature branch left the default branch, or the current commit when no
-default branch is found. A commit keeps the review, and any code change makes it stale. A
-design review counts while the `spec.md` or `plan.md` it read is unchanged; any edit makes it
-stale. The PR
+default branch is found. Committing the same content keeps a review current. Changes to
+the code, approved requirements, skip state or review policy invalidate the verdict.
+A design review covers the corresponding document, upstream requirements and policy. The PR
 URL comes from the output of `gh pr create`, `glab mr create` or a forge MCP tool that creates
 a pull or merge request. Each verdict and the PR URL live in their own file under
 `.sdlc/features/<feature>/`. `×` hides the band until the stage, a review or the PR changes.
@@ -208,7 +217,17 @@ typeahead, which older versions do not have. Native notifications need 2.1.295; 
 it did not load; the gates keep working because they are command hooks. In `claude -p` the module runs but
 draws nothing, so there is no band.
 
-The agent has a safe CLI on its PATH: `sdlc status | state [--session ID] | features | new <slug> [type] | lock-tests`. `state` prints the status as JSON for UIs.
+Use the plugin's `bin/sdlc` for `status`, `state`, `features`, `new <slug> [type]`, `chat`,
+`verify`, `doctor`, `template-diff` and `lock-tests`. In Codex, follow `[SDLC CLI]` and pass
+`--session ID` for session-specific commands. The JSON from `state` includes verification
+freshness. `verify --session ID` and `Stop` reuse the same passing result for unchanged
+files and checks. Add `--force` to repeat it. The initial prompt records existing changes
+against a fixed Git commit. A later commit cannot hide newly edited files from `Stop`.
+Malformed project configuration reports an error and blocks changes pending repair.
+
+Reviews and documentation audits report findings by default. A request to review grants
+no permission to edit, commit, push or publish. Ask explicitly to publish a draft PR.
+The review skill checks current verification and both independent verdicts first.
 
 ## Install (Claude Code)
 
@@ -293,6 +312,7 @@ docs/sdlc/<feature>/
   plan.md         stage 3: files affected, work sequence, risks, validation
   progress.md     build log (keeps plan.md, and so its approval, unchanged)
   approvals.json  who approved what and when (commit it: it is the audit trail)
+docs/sdlc/_ui/    optional Codex status fragments (gitignored)
 .sdlc/            local session state and audit.log (gitignored)
 ```
 
@@ -337,8 +357,9 @@ docs/sdlc/<feature>/
 - The plan-drift note reads paths, directories and globs from the first column of the
   *Files affected* table (or a list in that section). A plan that names files another way gets
   no note.
-- A design verdict is tied to the `spec.md` or `plan.md` as it is when the reviewer finishes.
-  An edit made while a background reviewer still runs counts as reviewed.
+- Claude Code records review inputs at completion. Keep the inputs unchanged while its
+  reviewer runs. Codex also checks a snapshot taken at `SubagentStart` and ignores
+  unmatched or outdated reports.
 - The Stop gate runs the verify commands itself, so keep them fast.
 - On Claude Code 2.1.291 a hook's `ask` holds in `bypassPermissions` mode too:
   `claude -p --dangerously-skip-permissions` denies the gated call, so an interactive session
@@ -352,7 +373,9 @@ cd plugins/ai-sdlc && python3 -m unittest discover -s tests -v
 ```
 
 The Python suite includes Codex hook fixtures, multi-file patch checks, and shared-core
-regressions. For an interactive Codex smoke check, see [the guide](docs/codex.md#verification).
+regressions. Run `python3 plugins/ai-sdlc/evals/codex_eval.py` for the thirteen offline
+Codex fixture checks. See [the guide](docs/codex.md#verification) for the real loader,
+browser tests, bilingual model evaluations and interactive release checks.
 
 The UI module has its own tests and type check (Claude Code 2.1.293+, TypeScript 5.4+):
 
@@ -387,7 +410,9 @@ The second command runs one case once, for iterating on a skill. `--scaffold` ru
 `fixture.sh`, which builds a small repository with the SDLC enabled.
 
 `tsc` reads the engine's declarations from `.claude-plugin/types/` (gitignored). Claude Code
-writes them there when it loads the plugin from this folder (`claude --plugin-dir plugins/ai-sdlc`).
+writes them when it loads the plugin interactively from this folder
+(`claude --plugin-dir plugins/ai-sdlc`). Refresh them with the same build used for
+`claude plugin test` before running TypeScript.
 
 ## License
 

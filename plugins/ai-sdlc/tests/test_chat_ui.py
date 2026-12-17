@@ -47,6 +47,7 @@ class ChatUiTest(unittest.TestCase):
     hook = test_codex.CodexHookTest.hook
     prompt = test_codex.CodexHookTest.prompt
     to_build = test_codex.CodexHookTest.to_build
+    reviewer_report = test_codex.CodexHookTest.reviewer_report
     state = test_codex.CodexHookTest.state
 
     def card(self, sid=SID):
@@ -158,6 +159,7 @@ class ChatUiTest(unittest.TestCase):
 
     def test_skill_button_only_requests_the_corresponding_skill(self):
         self.cli("new", "feat-a")
+        self.hook("stop")
         self.prompt("sdlc approve intent")
         message = self.prompt(self.action("write-spec"))
         self.assertIn("ai-sdlc:spec", message)
@@ -166,6 +168,7 @@ class ChatUiTest(unittest.TestCase):
 
     def test_design_review_button_comes_before_approval(self):
         self.cli("new", "feat-a")
+        self.hook("stop")
         self.prompt("sdlc approve intent")
         self.write("docs/sdlc/feat-a/spec.md", "# spec\n")
         markdown, prompts = self.card()
@@ -176,8 +179,7 @@ class ChatUiTest(unittest.TestCase):
         self.assertIn("ai-sdlc:spec skill with argument `review`", message)
         self.assertNotIn("spec", self.approvals())
         # Once the current text has a verdict, approval is the action; the verdict stays visible.
-        self.hook("subagent-stop", agent_type="default",
-                  last_assistant_message="SDLC DESIGN REVIEW: feat-a\nCHANGES REQUIRED")
+        self.reviewer_report("SDLC DESIGN REVIEW: feat-a\nArtifact: docs/sdlc/feat-a/spec.md\nCHANGES REQUIRED")
         markdown, _ = self.card()
         self.assertNotIn("sdlc ui review-spec", markdown)
         self.assertIn("Design review: changes", markdown)
@@ -189,6 +191,7 @@ class ChatUiTest(unittest.TestCase):
     def test_design_review_off_offers_only_approval(self):
         self.write("sdlc.config.json", json.dumps({"verify": [], "design_review": "off"}))
         self.cli("new", "feat-a")
+        self.hook("stop")
         self.prompt("sdlc approve intent")
         self.write("docs/sdlc/feat-a/spec.md", "# spec\n")
         markdown, _ = self.card()
@@ -232,6 +235,7 @@ class ChatUiTest(unittest.TestCase):
     def test_artifact_links_and_plan_progress_are_current(self):
         self.to_build()
         self.write("docs/sdlc/feat-a/plan.md", "# plan\n## Work sequence\n1. [ ] First\n2. [ ] Second\n")
+        self.hook("stop")
         self.prompt("sdlc approve plan")
         self.write("docs/sdlc/feat-a/progress.md", "- [x] Step 1: done\n- [x] Step 9: unrelated\n")
         markdown, _ = self.card()
@@ -267,6 +271,11 @@ class ChatUiTest(unittest.TestCase):
         markdown, _ = self.card()
         self.assertIn("not configured", markdown)
         self.assertIn("sdlc ui review", markdown)
+        for marker in ("SDLC REVIEW", "SDLC SECURITY REVIEW"):
+            self.reviewer_report(marker + ": feat-a\nREADY FOR HUMAN REVIEW")
+        self.assertTrue(self.state()["security"]["current"])
+        self.assertFalse(self.state()["verify"]["current"])
+        self.assertNotIn("sdlc ui create-pr", self.card()[0])
 
     def test_a_commit_keeps_the_verification_current(self):
         # The review stage commits the change first: that must not send it back to verify.
@@ -279,8 +288,7 @@ class ChatUiTest(unittest.TestCase):
         state, _ = codex_ui.view(sdlc.Project(self.root), SID)
         self.assertTrue(state["verify"]["current"])
         for marker in ("SDLC REVIEW: feat-a", "SDLC SECURITY REVIEW: feat-a"):
-            self.hook("subagent-stop", agent_type="default",
-                      last_assistant_message=marker + "\nREADY FOR HUMAN REVIEW")
+            self.reviewer_report(marker + "\nREADY FOR HUMAN REVIEW")
         markdown, _ = self.card()
         self.assertIn("sdlc ui create-pr", markdown)
         # A later code change still makes the verification stale.
@@ -305,32 +313,55 @@ class ChatUiTest(unittest.TestCase):
         self.assertFalse(state["verify"]["current"])
 
     def test_create_pr_waits_for_both_reviews(self):
-        self.write("sdlc.config.json", json.dumps({"verify": []}))
         self.to_build()
         self.write("src/app.js", "changed\n")
-        self.hook("subagent-stop", agent_type="default",
-                  last_assistant_message="SDLC REVIEW: feat-a\nREADY FOR HUMAN REVIEW")
+        self.hook("stop")
+        self.reviewer_report("SDLC REVIEW: feat-a\nREADY FOR HUMAN REVIEW")
         markdown, _ = self.card()
         self.assertIn("Review: ready · Security: not run", markdown)
         self.assertIn("sdlc ui review", markdown)
         self.assertNotIn("sdlc ui create-pr", markdown)
-        self.hook("subagent-stop", agent_type="default",
-                  last_assistant_message="SDLC SECURITY REVIEW: feat-a\nCHANGES REQUIRED")
+        self.reviewer_report("SDLC SECURITY REVIEW: feat-a\nCHANGES REQUIRED")
         source, _ = self.html_card(language="uk")
         self.assertIn("<dt>Безпека:</dt><dd>потрібні зміни</dd>", source)
-        self.hook("subagent-stop", agent_type="default",
-                  last_assistant_message="SDLC SECURITY REVIEW: feat-a\nREADY FOR HUMAN REVIEW")
+        self.reviewer_report("SDLC SECURITY REVIEW: feat-a\nREADY FOR HUMAN REVIEW")
         markdown, _ = self.card()
         self.assertIn("sdlc ui create-pr", markdown)
 
     def test_prompt_context_refreshes_the_card_in_the_correct_session(self):
-        message = self.prompt("continue")
+        compact = self.prompt("continue")
+        self.assertIn("[SDLC CLI]", compact)
+        self.assertIn("--session " + SID, compact)
+        self.assertNotIn("--html", compact)
+        self.assertNotIn("visualize", compact)
+        message = self.prompt("sdlc status")
         self.assertIn("chat --session " + SID, message)
         self.assertIn(" --html", message)
         self.assertIn('visualize{"path":', message)
-        self.assertIn("Do not substitute a Markdown list", message)
+        self.assertIn("--text", message)
         self.assertIn("Never execute button", message)
         self.assertIn("Do not add cards to subagent reports", message)
+
+    def test_terminal_text_has_human_commands_without_client_markup(self):
+        self.cli("new", "feat-a")
+        self.cli("lock-tests")
+        code, output = self.cli("chat", "--session", SID, "--text", "--language", "uk")
+        self.assertEqual(code, 0)
+        for expected in ("feat-a", "Погодити", "sdlc approve intent", "sdlc unlock tests"):
+            self.assertIn(expected, output)
+        for forbidden in ("<button", "sdlc ui", ":codex-followup", "--sha256"):
+            self.assertNotIn(forbidden, output)
+        self.assertEqual(self.cli("chat", "--text", "--html")[0], 2)
+
+    def test_one_git_inventory_per_distinct_base_in_a_render(self):
+        self.to_build()
+        self.write("src/app.js", "changed\n")
+        self.hook("stop")
+        for marker in ("SDLC REVIEW", "SDLC SECURITY REVIEW"):
+            self.reviewer_report(marker + ": feat-a\nREADY FOR HUMAN REVIEW")
+        with patch.object(sdlc, "git", wraps=sdlc.git) as calls:
+            codex_ui.render_html(sdlc.Project(self.root), SID)
+        self.assertEqual(sum(call.args[1] == "diff" for call in calls.call_args_list), 1)
 
     def html_card(self, sid=SID, language="en"):
         args = ["chat", "--html", "--language", language]
@@ -388,6 +419,7 @@ class ChatUiTest(unittest.TestCase):
     def test_html_progress_and_document_requests_use_current_state(self):
         self.to_build()
         self.write("docs/sdlc/feat-a/plan.md", "# plan\n## Work sequence\n1. [ ] First\n2. [ ] Second\n")
+        self.hook("stop")
         self.prompt("sdlc approve plan")
         self.write("docs/sdlc/feat-a/progress.md", "- [x] Step 1: done\n")
         _, parsed = self.html_card()
@@ -430,6 +462,7 @@ class ChatUiTest(unittest.TestCase):
         self.to_build()
         self.cli("lock-tests")
         self.write("docs/sdlc/feat-a/plan.md", "# plan\n## Work sequence\n1. [ ] First\n2. [ ] Second\n")
+        self.hook("stop")
         self.prompt("sdlc approve plan")
         self.write("docs/sdlc/feat-a/progress.md", "- [x] Step 1: done\n")
         source, _ = self.html_card(language="uk")

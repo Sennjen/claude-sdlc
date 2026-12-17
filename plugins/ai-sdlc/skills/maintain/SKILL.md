@@ -5,6 +5,14 @@ description: "SDLC stage 6 (Maintain) - turn incidents, alerts, metric breaches 
 
 # Stage 6 - Close the loop
 
+In Codex, use the absolute path in `[SDLC CLI]` for `sdlc` and pass its `--session ID`
+to `new`, `state`, `status`, `features`, `verify` and `chat`. Without that context, report
+that automatic enforcement is unconfirmed. Never invent a session or approval.
+
+**Inspection is read-only by default.** For an audit or investigation, report findings
+and proposed changes. Only create artifacts or edit files when the user requests changes.
+In Codex, provide a proposed diff for protected paths and leave application to the user.
+
 ## Incident or metric breach → new intent
 1. Gather evidence first: logs, metrics, error traces, deploy history, related PRs and
    their `docs/sdlc/*` artifacts. Quote facts, mark hypotheses as hypotheses.
@@ -40,9 +48,9 @@ Run this when the user asks whether the docs still match the code, or after a la
    A document without drift gets one line: `No drift`.
 4. In a large repository, give each document or directory to a fresh read-only subagent, so
    the main context keeps only the findings.
-5. Act on the findings. Where the document is wrong, fix the document (`CLAUDE.md`,
-   `AGENTS.md` and `REVIEW.md` ask the user first). Where the code is wrong, start a new
-   intent for each problem (`sdlc new <slug> bugfix`); do not fix code from this skill.
+5. Report drift with suggested corrections and stop. If the user requested fixes, edit
+   authorized documents within the gates. Propose a separate bugfix intent for each
+   code defect. For protected paths provide a diff in Codex or request consent in Claude Code.
 
 ## Metrics worth watching
 First-pass CI success, time from plan approval to PR, rework cycles per PR, review

@@ -13,8 +13,11 @@ Invoked with `update`: if `sdlc.config.json` exists, follow
 [Update an enabled repository](#update-an-enabled-repository) instead of the steps below. If
 it does not, there is nothing to update yet: say so and offer the full init.
 
-In Codex, first confirm the plugin's lifecycle hooks are enabled and trusted. If they
-are skipped or unavailable, report that the workflow has no automatic enforcement.
+In Codex, run `../../bin/sdlc doctor` from the project directory using the absolute
+path resolved from this skill. Select the same client with `--desktop` or `--codex PATH`
+when needed. Missing project config is expected before setup. Report missing, disabled
+or untrusted hooks and cloud orchestration as skills-only operation. Never edit trust.
+Repeat the check after setup and ask the user to verify the next prompt in a local chat.
 
 1. **Detect the verification commands.** Inspect `package.json` scripts, `Makefile`,
    `pyproject.toml`, `build.gradle`, `Package.swift`, `Cargo.toml`, CI workflows. Find the
@@ -29,9 +32,9 @@ are skipped or unavailable, report that the workflow has no automatic enforcemen
    architecture, common mistakes. If an architecture overview is missing, add 3-6 lines.
 3. **REVIEW.md.** If absent, create it from [review-template.md](review-template.md) and
    adapt the categories to the stack (for example add accessibility for UI apps).
-4. **Git hygiene.** Add `.sdlc/` to `.gitignore` (local session state, audit log). The
-   `docs/sdlc/**` artifacts, including `approvals.json`, **are** committed: they are the
-   audit trail.
+4. **Git hygiene.** Ignore `.sdlc/` and `docs/sdlc/_ui/` in `.gitignore` for local state
+   and status cards. Use the actual `artifacts_dir` for a custom path. Keep the remaining
+   artifacts, including `approvals.json`, under version control.
 5. **Config (last).** Write `sdlc.config.json` from
    [config-template.json](config-template.json) with the confirmed `verify` commands.
    Adjust `test_paths` and `gated_commands` to the stack: add its own release and deploy
@@ -57,9 +60,13 @@ are skipped or unavailable, report that the workflow has no automatic enforcemen
 A plugin update changes the templates, not the files init wrote from them. Bring those files
 up to date without losing what the repository made its own:
 
-1. **Find the gaps.** Run `sdlc template-diff`. It lists the template entries that
+1. **Find the gaps.** In Codex resolve `bin/sdlc` from `[SDLC CLI]` or this skill.
+   Run `sdlc template-diff`. It lists the template entries that
    `sdlc.config.json` lacks and the template sections that `REVIEW.md` lacks, and changes
-   nothing. If it finds no gaps, report that and stop.
+   nothing. Also check Git ignores `.sdlc/` and `ARTIFACTS_DIR/_ui/`. In Codex compare
+   `AGENTS.md` with [the current snippet](agents-md-snippet.md), especially mandatory cards,
+   session arguments and publication. Propose only relevant changes as diffs. If all checks
+   find no gaps, report that and stop.
 2. **sdlc.config.json.** A list in the repository's config replaces the plugin's default
    list, so a new template entry has no effect until the list has it. Add each reported entry
    to the end of its list if it applies to this repository. Init removes gated commands and

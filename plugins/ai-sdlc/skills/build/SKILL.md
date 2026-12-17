@@ -5,6 +5,10 @@ description: "SDLC stage 3b (Build) - implement an approved plan.md step by step
 
 # Stage 3b - Build against the approved plan
 
+In Codex, use the absolute path in `[SDLC CLI]` for `sdlc` and pass its `--session ID`
+to `new`, `state`, `status`, `features`, `verify` and `chat`. Without that context, report
+that automatic enforcement is unconfirmed. Never invent a session or approval.
+
 1. **Load context.** Read `plan.md`, `spec.md`, `progress.md` (if any), and repository
    instructions (`AGENTS.md` in Codex, `CLAUDE.md` in Claude Code).
    Create a branch if you are on the default branch (`feat/<slug>` or `fix/<slug>`).
@@ -14,7 +18,7 @@ description: "SDLC stage 3b (Build) - implement an approved plan.md step by step
    - run the step's verification command and read the output;
    - append a line to `progress.md` in the form `- [x] Step N: result (commands run)`,
      where N is the step's number in the plan; the SDLC bar counts these lines.
-   Commit at meaningful checkpoints with messages that reference the feature slug.
+   When authorized, commit at meaningful checkpoints and include the feature slug.
 3. **Stay inside the plan.** Touch only files listed in *Files affected*. If you need
    another file, a different approach or a new dependency: stop, explain why, update
    `plan.md` and ask the user to re-approve (`sdlc approve plan`). Hooks will block code

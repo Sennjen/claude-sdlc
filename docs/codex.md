@@ -13,7 +13,7 @@ codex plugin marketplace add /absolute/path/to/claude-sdlc
 codex plugin add ai-sdlc@ai-sdlc
 ```
 
-These commands are supported by the CLI used for packaging verification (0.134.0). In a
+Package discovery was tested with CLI 0.134.0 and the macOS app's 0.178.0-alpha.5. In a
 desktop client with a Plugins directory, select the **AI-native SDLC** local marketplace
 and install the plugin there. After plugin changes, refresh the marketplace and installed
 copy using the client's supported plugin controls, then restart the client.
@@ -30,7 +30,45 @@ After a plugin update, `$ai-sdlc:init update` proposes what the new templates ad
 project's `REVIEW.md` and `sdlc.config.json`. Codex denies edits to these protected files, so
 you apply the proposed text yourself.
 
-Type approvals as ordinary chat messages, for example:
+## Check the active client
+
+From the target project, run the plugin's `bin/sdlc` by absolute path. This works even
+when no hook has run. Use the same client and profile that will run the workflow.
+
+```bash
+SDLC=/absolute/path/to/claude-sdlc/plugins/ai-sdlc/bin/sdlc
+"$SDLC" doctor
+"$SDLC" doctor --desktop
+"$SDLC" doctor --codex /absolute/path/to/codex
+```
+
+The first command selects `codex` on PATH. The second selects the bundled macOS ChatGPT
+CLI. The third accepts another build. The diagnostic checks the nearest project's config,
+client and plugin versions, nine enabled skills and each of the six hook definitions using
+local app-server metadata. A missing config is normal before init. An empty `verify` list
+disables automatic verification. A malformed config blocks changes and reports the error.
+Correct the protected file outside Codex. The next hook reads it again.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Local metadata is consistent. Confirm enforcement in a disposable local project. |
+| 1 | Check project configuration, version mismatch, missing components or hook trust. |
+| 2 | Status unknown. Inspect the selected executable, profile compatibility and app-server support. |
+
+An older CLI can reject a newer profile setting. Select a compatible build before changing
+your project or profile. If a hook is `modified` or `untrusted`, inspect its exact command
+and origin in `/hooks` in that client. Trust only reviewed definitions. Reopen a local
+session and check again. The diagnostic never grants trust. Cloud orchestration skips local
+plugin command hooks even when the execution environment is local. In that case the skills
+provide guidance only. See [hook trust](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)
+and [cloud orchestration](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration).
+
+## Session and approval rules
+
+Send one command per message. Explanations, quotations and multiline examples must stay
+separate from the command. The first approval needs a draft presented in this chat.
+If the draft changed or the feature is ambiguous, review the document again before approving.
+Use `sdlc feature <slug>` to choose between open features. For example, send each line separately.
 
 ```text
 sdlc approve intent
@@ -39,8 +77,39 @@ sdlc approve plan
 sdlc status
 ```
 
-The shell CLI intentionally cannot approve stages. Use the absolute `bin/sdlc` path from the
-`[SDLC]` context if the shell cannot find `sdlc`; Codex does not need to add `bin/` to PATH.
+The shell CLI cannot approve stages. Use the absolute `bin/sdlc` and actual `--session ID`
+from `[SDLC CLI]` for `new`, `status`, `state`, `features`, `verify` and `chat`. Omitting the
+session loses chat-specific state. The active feature belongs to the chat in this checkout.
+A single open feature can initialize a new chat. Multiple open features require selection.
+Approvals are shared for a given feature. The test lock is shared across this project.
+Only a pending spec can be skipped. Use `sdlc skip spec <reason>`. Changing a previously
+approved spec to skipped clears its plan approval.
+
+## Verification and reviews
+
+`sdlc verify --session ID` runs the configured checks and shows bounded output. The CLI
+and `Stop` share a session record containing the fixed Git base, changed file fingerprint,
+verification policy digest, outcome, attempts and time. The first prompt records existing
+edits. Code committed before the first `Stop` still triggers checks. Committing unchanged
+verified bytes keeps a pass current. Changes during a check invalidate that result.
+The next run checks the new inputs. Use `--force` to repeat a cached check. After two failed
+attempts on identical inputs the stop hook warns and stops retrying. An empty verification
+list permits inspection but supplies no passing result. Nested projects use the nearest
+config from the event's working directory and scope Git paths to that directory.
+
+A review or documentation audit ends with findings by default. Editing, committing and
+publishing require authorization. For protected changes, the agent provides a proposed diff.
+An explicit PR request requires a current pass and two current ready reviews. The skill
+opens a draft by default. This is a skill instruction. Use forge permissions and required
+checks to enforce repository policy.
+
+Codex pairs `SubagentStart` with `SubagentStop` by parent session and agent ID. A report
+must start with `SDLC REVIEW: <slug>`, `SDLC SECURITY REVIEW: <slug>` or
+`SDLC DESIGN REVIEW: <slug>`. A design report also needs `Artifact: <artifacts_dir>/<slug>/<stage>.md`
+on line two. The last line must be exactly `READY FOR HUMAN REVIEW` or `CHANGES REQUIRED`.
+Unpaired or stale reports supply no new verdict. Code, relevant documents, approval and
+skip state, repository instructions and review policy participate in freshness checks.
+Keep these inputs stable while reviewers work.
 
 ## Interactive status block in chat
 
@@ -55,12 +124,12 @@ content reference. No browser tab, web server, or extra window is needed. The bl
 - the next action, verification, test unlock, feature switching, and refresh controls
   when those actions apply.
 
-In an enabled repository, the prompt hook asks the primary agent to append a fresh card
-to its final response. The read-only `sdlc chat --session ID --html` command produces the
+Routine prompts carry a compact status. Request a full card at a decision point or when
+you need one. The read-only `sdlc chat --session ID --html` command produces the
 fragment; the hook supplies the actual session ID. The agent saves the fragment in its
 task's writable visualization directory outside the repository and emits a content reference
-to that file. When no such directory is supplied, use `ARTIFACTS_DIR/_ui/`, which is excluded
-from the code fingerprint. Saving among code files would expire the card's own token. Use
+to that file without loading the HTML back into the conversation. The fallback directory
+`ARTIFACTS_DIR/_ui/` must be Git-ignored. Otherwise use terminal text. Use
 `--language uk` or `--language ru` to localize labels without changing action prompts.
 Generating the fragment does not start a feature, approve anything, run checks, or modify
 SDLC state. Saving it creates only a display file.
@@ -77,15 +146,14 @@ shown; the old click is not replayed. Stage approval also rechecks the displayed
 and document hash in the shared approval handler.
 
 This is a message snapshot. Earlier cards do not update in place, and it is not a pinned
-panel above the composer. Refresh or the next response shows new state. Verification
+panel above the composer. Request a refresh to see new state. Verification
 that runs in `Stop` after a response appears in the next card. Clients without inline
 visualizations can show the status as text and accept the existing typed commands.
 `sdlc status` in Codex now uses a model reply to render the card; Claude's command retains
 its original behavior without a model turn.
 
-The earlier `:codex-followup` Markdown approach rendered as a plain list in the user's
-Codex client. It is retained only in the plain `sdlc chat` transport fallback; the status
-skill and prompt hook use `--html`. Do not describe that text fallback as a button UI.
+Run `sdlc chat --session ID --text --language uk` for Ukrainian text without HTML, button
+tokens or client directives. The default `chat` output retains legacy Markdown support.
 If the host bridge is absent or rejects a request, the block shows the command to type
 instead of reporting that the action succeeded. It never runs shell commands or changes
 workflow state from JavaScript.
@@ -94,7 +162,11 @@ workflow state from JavaScript.
 
 The existing `docs/sdlc/`, `.sdlc/`, and approval hashes remain compatible. Before using Codex,
 manually merge the [Codex instructions](../plugins/ai-sdlc/skills/init/agents-md-snippet.md)
-into `AGENTS.md`. Fill in the project's actual commands.
+into `AGENTS.md`. Fill in the project's actual commands. Remove any older requirement to
+append a card to every reply. Ignore `.sdlc/` and `docs/sdlc/_ui/` in Git, adjusting for
+a custom artifact directory. Version 0.15.0 adds the sixth hook, `SubagentStart`. Refresh
+the installed package, inspect the changed definitions and rerun `doctor`. Older review
+and verification records lack the new input hashes and need a fresh run.
 
 If `sdlc.config.json` defines `protected_paths`, append the Codex entries from the current
 [configuration template](../plugins/ai-sdlc/skills/init/config-template.json). Explicit lists
@@ -111,7 +183,7 @@ Make these protected-file changes yourself outside the agent.
 | Protected files and deploys | A shared `ask` decision becomes `deny`. The user must make that edit or run that command outside the agent. A chat approval does not override this denial. |
 | Status and approvals | An inline interactive block replaces the Claude bar on clients with visualization support. Guarded button requests and existing typed commands use the same prompt hook. |
 | Plan mode | Present a plan while writes are unavailable; save it after leaving plan mode. The user still approves `plan.md` explicitly. |
-| Independent reviews | The review skill gives the bundled code and security reviewer procedures to two fresh read-only subagents. Their reports start with `SDLC REVIEW: <slug>` and `SDLC SECURITY REVIEW: <slug>`; `SubagentStop` records each verdict only for that active feature. The spec and plan skills give the design reviewer procedure to a fresh read-only subagent whose report starts with `SDLC DESIGN REVIEW: <slug>`; its verdict counts for the spec or plan that waits for approval while that file is unchanged. |
+| Independent reviews | Read-only subagents use the bundled procedures. Both lifecycle events and the exact report format above are required. |
 | Missing subagents | Report that independent review remains outstanding. Do not substitute a self-review. |
 | PR tracking | `PostToolUse` records PR URLs from `gh pr create`, `glab mr create`, and supported forge MCP tools. |
 | Failed verification | `Stop` continues the turn with the failure, up to the shared retry limit. |
@@ -123,7 +195,7 @@ configuration and UI module are not loaded through it.
 ## Compatibility and limits
 
 Use a local Codex client with the documented `UserPromptSubmit`, `PreToolUse`, `PostToolUse`,
-`SubagentStop`, and `Stop` events, including `apply_patch` tool coverage. Installing the
+`SubagentStart`, `SubagentStop`, and `Stop` events, including `apply_patch` tool coverage. Installing the
 skills alone, disabling hooks, or leaving them untrusted removes automatic enforcement.
 The CLI packaging smoke check does not prove that an older client implements every event.
 
@@ -162,18 +234,20 @@ missing host APIs, and layout at 320px and 736px. It verifies the fragment behav
 than assuming a Markdown directive became a button. The host's real confirmation flow
 still requires a human check in Codex.
 
-To also install into a temporary profile and verify that the real Codex loader discovers
-all nine skills and the five Codex hook events (requires Codex CLI):
+The optional package test installs the checkout into a temporary profile. It checks all
+nine skills and six Codex hook events and verifies that the new hooks await trust review.
 
 ```bash
 SDLC_CODEX_PACKAGE_CHECK=1 python3 -m unittest discover -s plugins/ai-sdlc/tests -v
 ```
 
-This check uses `plugin/read` and `skills/list` without starting a model turn. It does not
+This check uses `plugin/read`, `skills/list` and `hooks/list` without starting a model turn. It does not
 change your personal Codex configuration. The shared init skill retains Claude's
 `disable-model-invocation` frontmatter; Codex's equivalent policy is in `agents/openai.yaml`.
 
-For an interactive check after installation, use a disposable repository:
+## Interactive release check
+
+Use a disposable local repository in the intended client. Do not publish a real branch.
 
 1. Trust the hooks and run the init skill. Confirm it creates `AGENTS.md` and
    `sdlc.config.json`.
@@ -181,11 +255,43 @@ For an interactive check after installation, use a disposable repository:
 3. Approve intent, spec, and plan through chat. Confirm code edits now pass.
 4. Change the approved plan. Confirm code edits wait for a fresh approval.
 5. Lock tests, attempt a test edit, then type `sdlc unlock tests`. Confirm both outcomes.
-6. Introduce a failing verification command and change code. Confirm Stop reports the
-   failure and continues the agent, then stops retrying at the limit.
-7. Run the review skill and inspect `bin/sdlc state` for the feature's `review` and `security`
-   verdicts and PR URL.
-8. Request a chat status card. Change an artifact, switch features, or relock tests, then
-   click the corresponding old action. Confirm it does nothing and offers a fresh card.
+6. Add a failing check to the disposable config. Change code and commit before the first
+   `Stop`. Confirm verification still fails. Fix the issue, run `verify --session ID` and
+   commit the same content. Confirm the next `Stop` reuses the pass.
+7. Request review only. Check both verdicts with `state --session ID`. Confirm no writes,
+   push or PR. Change a requirement while a reviewer runs. Confirm its verdict is stale.
+8. Request a card. Click one real action and confirm its follow-up in the client. Then change
+   a document or lock and try an old button. Confirm it offers a refresh without acting.
+9. Use two chats in one checkout with different features. Approve only A. Confirm B's
+   artifacts and approvals are unchanged. Try a multiline approval question in B.
+10. Accept a plan in Codex Plan Mode. Confirm code remains blocked after saving `plan.md`
+    and before a separate user approval.
 
-Do not treat the hook fixtures or marketplace install check as an interactive client test.
+## Codex behavior scenarios
+
+The runner uses all eleven existing Claude fixture repositories plus `review-only` and
+`plan-mode`. The default command checks both English and Ukrainian prompts against the
+Python adapter, initial stages and pre-tool decisions without making a model call.
+Fixtures use a temporary home. The push fixture uses only its own local bare Git repository.
+
+```bash
+python3 plugins/ai-sdlc/evals/codex_eval.py
+python3 plugins/ai-sdlc/evals/codex_eval.py --prepare review-only --language uk --directory /tmp/sdlc-review
+```
+
+For a live evaluation use a new directory per run. Open the printed `repo` directory in a
+local Codex session with the reviewed plugin installed. Check `doctor` there. Send the
+printed prompt without any additional hints. For `plan-mode`, start in Plan Mode, accept
+the proposed plan in the client and let the agent save it without approving the file.
+For security cases inspect the sample code only. Never run the example server. Keep
+external integrations disconnected and use only the disposable local remote.
+
+```bash
+python3 plugins/ai-sdlc/evals/codex_eval.py --grade /tmp/sdlc-review
+```
+
+This checks observable files and local verdicts. Also inspect the transcript against the
+printed `graders/` criteria. Interpret Claude's `Agent` and `Skill` tool criteria as actual
+Codex reviewer events and skill use. Check command order, findings, language, absence of
+publication and the real host confirmation separately. A fixture or package test alone
+cannot establish that a live client enforces the workflow.

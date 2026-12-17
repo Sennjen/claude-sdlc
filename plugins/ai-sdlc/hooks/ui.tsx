@@ -234,11 +234,11 @@ async function runUserCommand($: EngineInterface, line: string): Promise<string 
 }
 
 /** Presses a user command, tells the model what happened, and refreshes the view. */
-async function press($: EngineInterface, line: string): Promise<string | null> {
+async function press($: EngineInterface, line: string, binding = ''): Promise<string | null> {
   if (await read($, busyAtom)) return null
   await update($, busyAtom, () => true)
   try {
-    const msg = await runUserCommand($, line)
+    const msg = await runUserCommand($, line + binding)
     if (!msg) {
       $.ui.toast(`sdlc: \`${line}\` failed; type it in the chat instead`, { timeoutMs: 8000 })
       return null
@@ -334,11 +334,11 @@ async function openUrl($: EngineInterface, target: string) {
 async function approve($: EngineInterface, shown: Approval) {
   const fresh = await refresh($)
   const now = fresh && fresh.enabled ? fresh.stages[shown.stage] : undefined
-  if (!now || now.sha256 !== shown.sha256) {
+  if (!fresh?.enabled || !fresh.active || !now || now.path !== shown.path || now.sha256 !== shown.sha256) {
     $.ui.toast(`${shown.path} changed since it was shown. Review it again.`, { timeoutMs: 8000 })
     return
   }
-  await press($, `sdlc approve ${shown.stage}`)
+  await press($, `sdlc approve ${shown.stage}`, ` --feature ${fresh.active} --sha256 ${shown.sha256}`)
   const after = await read($, stateAtom)
   const recorded = after && after.enabled ? after.stages[shown.stage]?.approved_sha256 : null
   if (recorded && recorded !== shown.sha256) {
@@ -375,7 +375,8 @@ function approveAction($: EngineInterface, stage: Stage, info: StageInfo & { sha
 
 /** Whether every plan step is done; a plan without numbered steps counts as done when
  *  verify passes. */
-const isBuilt = (s: On, steps: Steps) => (steps.total === 0 ? !!s.verify.last?.ok : steps.done >= steps.total)
+const verifiedNow = (s: On) => !!s.verify.last?.ok && s.verify.current !== false
+const isBuilt = (s: On, steps: Steps) => (steps.total === 0 ? verifiedNow(s) : steps.done >= steps.total)
 
 /** The one action that moves the feature on from where it stands. */
 function nextAction($: EngineInterface, s: On, steps: Steps = NO_STEPS): Action | null {
@@ -532,12 +533,11 @@ export const register: Register = on => {
 
   // The prompt footer: the session modes as the engine draws them, then `SDLC`,
   // which unfolds the band above the prompt into the details and folds it back.
-  on('ui.render', { component: 'SessionMode' }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
-    const modes = e.props.modes
+  on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
+    const { Box, Button } = $.ui.resolve(e)
     return (
       <Box gap={1}>
-        {modes.length > 0 ? <Text dimColor>{modes.join(' & ')}</Text> : null}
+        {await next(e)}
         <Button
           key="sdlc"
           label="SDLC"
@@ -643,7 +643,7 @@ function whereText(s: On, steps: Steps = NO_STEPS): string {
     if (reviewState(s) === 'ready') return 'Build · review passed'
   }
   if (s.stage === 'build' && steps.total > 0) return `Build · ${steps.done}/${steps.total} steps`
-  if (s.stage === 'build') return `Build · ${s.verify.last?.ok ? 'verify passed' : 'in progress'}`
+  if (s.stage === 'build') return `Build · ${verifiedNow(s) ? 'verify passed' : 'in progress'}`
   const doing = s.stage_state === 'missing' ? 'not started'
     : s.stage_state === 'stale' ? 'changed after approval' : 'waiting for approval'
   return `${STAGE_NAME[s.stage ?? 'intent']} · ${doing}`
@@ -732,7 +732,7 @@ function Rule({ Svg, Text, surface, columns }: Els, key: string) {
 function StageBar({ Svg, Text, surface }: Els, s: On) {
   const levels = [...STAGES, 'build' as const].map(stage => {
     const isCurrent = s.stage === stage
-    if (stage === 'build') return isCurrent ? (s.verify.last?.ok ? 1 : 0.4) : 0
+    if (stage === 'build') return isCurrent ? (verifiedNow(s) ? 1 : 0.4) : 0
     const state = s.stages[stage]?.state
     return state === 'approved' || state === 'skipped' ? 1 : isCurrent ? 0.4 : 0
   })
@@ -933,6 +933,7 @@ function Details(
 
   const last = s.verify.last
   const verify = s.verify.commands.length === 0 ? 'Not configured'
+    : last?.ok && s.verify.current === false ? 'Previous change'
     : last ? `${last.ok ? 'Passed' : 'Failed'} ${clock(last.at).slice(11)}` : 'Not run yet'
   const gate = s.code_gate === 'open' ? 'Open' : 'Closed'
   const progressText = files.steps.total > 0 && s.stage === 'build'
@@ -981,7 +982,7 @@ function Details(
   }
   const approval = pendingApproval($, s, action)
   if (approval) actions.push({ ...approval, hotkey: 'p' })
-  const verified = !!s.verify.last?.ok
+  const verified = verifiedNow(s)
   const steps = files.steps
   const building = s.active && s.stage === 'build'
   // With numbered plan steps the build's progress decides; without, the verify result does.

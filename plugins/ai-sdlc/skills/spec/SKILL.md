@@ -5,6 +5,10 @@ description: "SDLC stage 2 (Design) - turn an approved intent.md into docs/sdlc/
 
 # Stage 2 - Requirements and design
 
+In Codex, use the absolute path in `[SDLC CLI]` for `sdlc` and pass its `--session ID`
+to `new`, `state`, `status`, `features`, `verify` and `chat`. Without that context, report
+that automatic enforcement is unconfirmed. Never invent a session or approval.
+
 Input: the approved `intent.md` of the active feature. Output: `spec.md` from
 [template.md](template.md), ready for a human to approve.
 
@@ -16,9 +20,10 @@ against that, not before. No praise.
 
 1. **Read** `intent.md`, repository instructions (`AGENTS.md` in Codex, `CLAUDE.md` in
    Claude Code), and the code areas named under affected systems.
-2. **Apply organisational constraints.** Load every relevant skill available in this
-   session (security, compliance, brand, UX, API standards, accessibility...) and treat
-   them as hard constraints. Record which ones you applied.
+2. **Apply organisational constraints.** Read the repository rules and any policies that
+   the user or project explicitly requires. Use other skills only when their procedures
+   help with this design. Distinguish mandatory rules from recommendations and cite their
+   sources. Never turn an optional installed skill into a project requirement.
 3. **Resolve open questions.** Answer each open question from the intent, with the user
    where needed. Anything unresolved stays listed and blocks approval.
 4. **Write the spec.** Requirements are testable; acceptance criteria use Given/When/Then
@@ -51,7 +56,9 @@ against that, not before. No praise.
    - Launch it with the feature slug and `spec`. In Claude Code, the `sdlc-design-reviewer`
      subagent. In Codex, a fresh read-only subagent with the
      [design reviewer procedure](../../agents/sdlc-design-reviewer.md); its first output line
-     must be `SDLC DESIGN REVIEW: <slug>`. If subagents are unavailable, tell the user the
+     must be `SDLC DESIGN REVIEW: <slug>`. Require `Artifact: <artifacts_dir>/<slug>/spec.md`
+     on line two with the actual path and the exact verdict on the final line. Check
+     `sdlc state` for a current review. If subagents are unavailable, tell the user the
      review did not run; do not review the spec yourself and call it independent.
    - Compare its paraphrase with what you and the user meant. Where it differs, the spec is
      unclear there: fix the text.

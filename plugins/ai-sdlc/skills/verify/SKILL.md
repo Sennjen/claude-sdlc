@@ -5,13 +5,17 @@ description: "SDLC stage 4 (Test) - test-first bug fixes, locked tests, and a De
 
 # Stage 4 - Verify your own work
 
-A task is **not done** until the project's verification commands pass and you have shown
-their output. The Stop hook re-runs `verify` from `sdlc.config.json` and will send you
-back if it fails, so run the checks yourself first.
+Use the project's configured checks and report observed results. In Codex, run the
+absolute CLI from `[SDLC CLI]` as `sdlc verify --session ID` with that exact session ID.
+This records the checked inputs. Stop reuses a current pass. If the command reports a
+cached pass and you need the original output, use `--force`. Without a trusted session,
+report the limitation and run the project's checks directly when authorized. Never invent
+an ID. In Claude Code run the project's commands directly as before.
 
 ## Definition of Done
-1. Run every command from `sdlc.config.json` → `verify` (see `sdlc status`). Paste the
-   relevant tail of the output in your report, including pass counts.
+1. Check every command listed under `verify` in `sdlc.config.json`. Include pass counts
+   and a short relevant output excerpt. Omit credentials and personal data. Report an
+   empty list or invalid configuration as a gap.
 2. Every acceptance criterion from `spec.md` has at least one test that exercises it;
    list the mapping AC → test.
 3. For UI changes, verify visually: run the app and take a screenshot (browser or

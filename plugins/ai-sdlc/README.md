@@ -48,8 +48,8 @@ update, `/ai-sdlc:init update` proposes what the new templates add to the projec
 and `sdlc.config.json`, and keeps the project's own rules.
 
 Requirements: Claude Code 2.1.293 or newer for the status bar (the gates work on older
-versions), `python3` 3.9 or newer, and `git`. The plugin is for Claude Code: it uses hooks, a
-`bin/` command and a UI module, which claude.ai chat and Cowork don't load.
+versions), `python3` 3.9 or newer, and `git`. Claude Code uses its own UI module.
+See the Codex section below for the other client.
 
 ## Examples
 
@@ -68,15 +68,20 @@ Each example starts in a project where `/ai-sdlc:init` has run.
   the test. Type `sdlc unlock tests` when you want to edit tests again.
 - **Review and PR.** When every plan step is done, ask Claude: "Review the change and open a PR."
   Claude runs `/ai-sdlc:review`: the `sdlc-reviewer` and `sdlc-security-reviewer` agents check the
-  diff with fresh context. Claude fixes what they report, then creates the PR with
-  `gh pr create` or `glab mr create`. A merge, a deploy or a push to `main` asks you first.
+  diff with fresh context. A review alone ends with findings. Request fixes explicitly.
+  Publishing requires a current verification pass and two current ready verdicts.
+  A requested PR opens as a draft by default.
 
 ## Codex
 
 Register the repository's `.agents/plugins/marketplace.json`, install `ai-sdlc@ai-sdlc`, review
 and trust its hooks, then invoke `$ai-sdlc:init` in the target project. Codex uses `AGENTS.md`
 and an inline status block with contextual buttons in chat on clients with inline visualization
-support. Other clients use a text fallback. Use `$ai-sdlc:status` to refresh it. Old buttons
+support. Use `$ai-sdlc:status` on request or at decisions. Terminals use
+`sdlc chat --session ID --text`. Run `bin/sdlc doctor` from the target project, selecting
+`--desktop` or `--codex PATH` as needed. Verify all six hooks after an update.
+Use the session from `[SDLC CLI]` to select features and run `verify --session ID`.
+Cloud orchestration skips local command hooks. Old buttons
 expire when their displayed state changes. Protected edits and gated deploys are denied and
 require a user action outside the agent.
 
@@ -86,7 +91,9 @@ interface.
 
 ## What the plugin runs, reads and stores
 
-Everything runs on your machine. The plugin makes no network requests and sends no data anywhere.
+Local hooks return context and diagnostics to the client. Configured verification
+commands can access the network. See the [privacy policy](PRIVACY.md) for what enters
+chat and what remains in local state and status fragments.
 
 - **Runs:** `python3` with the plugin's own `scripts/sdlc.py` from its hooks and its UI module;
   `git` to read the repository (`git config user.name`, diffs and hashes of the change); the verify
@@ -115,7 +122,7 @@ Everything runs on your machine. The plugin makes no network requests and sends 
   notifications about a failed verify, a review verdict, a new PR and an artifact that waits for
   approval. It makes no network requests.
 - **Stores, inside your repository:** the artifacts and `approvals.json` under `docs/sdlc/`, and
-  its state in `.sdlc/` (the active feature, per-session flags, the test lock, review verdicts,
+  its state in `.sdlc/` (per-session features, flags and check fingerprints, the test lock, review verdicts,
   PR URLs and an `audit.log`). Approvals and the audit log record your git user name, or your OS user name
   when git has none, and the time.
 

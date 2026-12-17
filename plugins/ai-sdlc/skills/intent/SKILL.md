@@ -5,14 +5,18 @@ description: "SDLC stage 1 (Plan) - capture a new feature, bug fix or change req
 
 # Stage 1 - Capture intent
 
+In Codex, use the absolute path in `[SDLC CLI]` for `sdlc` and pass its `--session ID`
+to `new`, `state`, `status`, `features`, `verify` and `chat`. Without that context, report
+that automatic enforcement is unconfirmed. Never invent a session or approval.
+
 Goal: a short, human-readable, machine-actionable `intent.md` that a product owner can
 approve. It states the **problem and outcome**, not the solution design.
 
 1. **Name it.** Pick a short kebab-case slug (`claims-status-page`, `fix-login-timeout`).
-   Run `sdlc new <slug> [feature|bugfix|incident]` in the shell (Bash); if the shell cannot
-   find `sdlc`, use the full path the [SDLC] status line gives. It creates
-   `docs/sdlc/<slug>/intent.md` from [template.md](template.md) and makes it the active
-   feature. If a ticket exists (Jira, GitHub issue), read it first and link it.
+   Run `sdlc new <slug> [feature|bugfix|incident]` in the shell with the session
+   argument in Codex. It creates `docs/sdlc/<slug>/intent.md` from [template.md](template.md).
+   Check the reported active feature. If a different feature is selected, ask the user to
+   switch with `sdlc feature <slug>`. If a ticket exists, read it first and link it.
 2. **Brainstorm with the user.** Ask focused questions, a few at a time, until you can fill
    every section: who has the problem, how they cope today, what "better" looks like, what
    must not change. Look at the code only to name affected systems, not to design.

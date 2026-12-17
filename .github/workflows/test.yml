@@ -1,0 +1,51 @@
+name: Plugin checks
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  hooks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python: ['3.9', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Test shared gates and both adapters
+        run: python3 -m unittest discover -s plugins/ai-sdlc/tests -v
+      - name: Check Codex prompts and fixture gates
+        run: python3 plugins/ai-sdlc/evals/codex_eval.py
+
+  clients:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install local test clients
+        run: |
+          npm install --prefix "$RUNNER_TEMP/clients" @openai/codex@0.134.0 @anthropic-ai/claude-code@2.1.332 playwright@1.62.0
+          "$RUNNER_TEMP/clients/node_modules/.bin/playwright" install --with-deps chromium
+          echo "$RUNNER_TEMP/clients/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "NODE_PATH=$RUNNER_TEMP/clients/node_modules" >> "$GITHUB_ENV"
+      - name: Validate Claude Code and test its UI
+        run: |
+          claude plugin validate plugins/ai-sdlc
+          claude plugin test plugins/ai-sdlc
+      - name: Test clean Codex profile and browser bridge
+        working-directory: plugins/ai-sdlc/tests
+        env:
+          SDLC_CODEX_PACKAGE_CHECK: '1'
+          SDLC_CODEX_UI_BROWSER_CHECK: '1'
+        run: |
+          command -v codex
+          python3 -m unittest -v test_codex_package test_chat_ui.ChatUiTest.test_real_browser_buttons_send_exact_requests_and_handle_errors

@@ -1,35 +1,55 @@
 # Privacy policy
 
-Last updated: 2026-11-05
+Updated 2026-12-17
 
-ai-sdlc is a Claude Code plugin by Yevhenii Dziubenko. It runs only on your computer. It has no
-server, and its author receives no data from it.
+AI-native SDLC runs local commands for Claude Code and Codex. The plugin has no author-operated
+backend or telemetry. Its author does not receive your project data through the plugin.
 
-## What the plugin stores
+## Project files and local state
 
-The plugin writes these files inside your repository:
+The default artifact directory is `docs/sdlc/`. The project can set another `artifacts_dir`.
 
-- `docs/sdlc/<feature>/approvals.json`: each approval, with the sha256 of the approved file, your
-  git user name (`git config user.name`), or your operating system user name when git has none,
-  and the time.
-- `.sdlc/`: the plugin's working state. It holds the active feature, per-session flags, the test
-  lock, review verdicts, PR URLs and `audit.log`. The audit log records the time of each gate
-  decision with the file or the first 300 characters of the shell command it was about, and the
-  `sdlc ...` commands you type, such as approvals, with your user name.
+- Feature documents may contain requirements, designs, test results and decisions. Each
+  `approvals.json` records approved document hashes, skip reasons, closure, timestamps and
+  the Git user name or local account name. These files are intended for version control.
+  Review them before sharing a commit.
+- `.sdlc/` contains per-session feature selections, pending document hashes, flags, change
+  and verification fingerprints, timestamps and retry counts. It also holds the shared test
+  lock, review snapshots and verdicts, recorded PR URLs and `audit.log`.
+- Audit entries can include file paths, triggered rules, tool names, user and session
+  identifiers, user-provided reasons, approvals, gate decisions, errors and check outcomes.
+  New entries omit raw shell command arguments and verification output. Older logs can
+  still contain them. Avoid secrets in reasons, configuration, file names and URLs.
+- A Codex status card is an HTML snapshot. It can contain project paths, artifact names,
+  status, a PR link and action prompts with state tokens. The status skill saves it in
+  the task's visualization directory or a Git-ignored `_ui/` in the artifact directory.
+  The terminal text renderer needs no file. Init instructs the agent to ignore `.sdlc/`
+  and the card directory. Existing projects should check their ignore rules.
 
-`/ai-sdlc:init` adds `.sdlc/` to `.gitignore`, so the state and the audit log stay on your
-computer. The artifacts under `docs/sdlc/` are meant to be committed. Once you commit and push
-them, they go wherever the repository goes, like any other file in it.
+## What enters a conversation or leaves the machine
 
-## What the plugin sends
+The client supplies prompts, tool inputs and results, working directories and session
+metadata to the relevant local hooks. Reviewer events can contain the final reviewer
+message. The plugin sends the client status, paths, next actions, gate diagnostics and
+verification information. Configured commands and excerpts of their output can appear
+in chat or terminal history. A card button requests a follow-up message through the host.
+The client and model provider handle this context under their own data settings.
 
-Nothing. The plugin makes no network requests. The status line it adds to each prompt becomes
-part of your conversation with Claude, which Anthropic's privacy policy covers.
+The hooks and `sdlc verify` run the project's configured shell commands with the local
+environment. Those commands can read files, write output, use credentials or contact
+external services. Inspect `sdlc.config.json` before enabling a project. `sdlc doctor`
+starts the selected local Codex CLI and reads its effective plugin metadata. It does
+not start a model turn or approve hooks. Repository pushes, PR creation and external
+review tools can share data with the selected services.
 
-## How long data is kept
+## Retention and deletion
 
-Until you delete it. Deleting `.sdlc/` and `docs/sdlc/` removes everything the plugin stored.
+Local state persists until removed. Removing `.sdlc/` also removes locks, session state and
+local evidence. Remove obsolete status fragments in their respective output directories.
+Deleting local files does not remove copies in Git history, other checkouts, client
+history, backups or external services.
 
 ## Contact
 
-Ask questions about this policy in [GitHub Issues](https://github.com/Sennjen/claude-sdlc/issues).
+Ask questions in [GitHub Issues](https://github.com/Sennjen/claude-sdlc/issues).
+Do not include private project files, credentials or sensitive logs.

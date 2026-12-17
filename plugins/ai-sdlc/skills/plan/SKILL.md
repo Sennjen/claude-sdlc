@@ -5,6 +5,10 @@ description: "SDLC stage 3a (Build planning) - produce docs/sdlc/FEATURE/plan.md
 
 # Stage 3a - Implementation plan
 
+In Codex, use the absolute path in `[SDLC CLI]` for `sdlc` and pass its `--session ID`
+to `new`, `state`, `status`, `features`, `verify` and `chat`. Without that context, report
+that automatic enforcement is unconfirmed. Never invent a session or approval.
+
 Design review happens here, while changing course is still a matter of editing a
 document. Code edits stay blocked by hooks until the user approves this plan.
 
@@ -50,7 +54,9 @@ Outside plan mode, follow the same steps and write `plan.md` directly.
    - Launch it with the feature slug and `plan`. In Claude Code, the `sdlc-design-reviewer`
      subagent. In Codex, a fresh read-only subagent with the
      [design reviewer procedure](../../agents/sdlc-design-reviewer.md); its first output line
-     must be `SDLC DESIGN REVIEW: <slug>`. If subagents are unavailable, tell the user the
+     must be `SDLC DESIGN REVIEW: <slug>`. Require `Artifact: <artifacts_dir>/<slug>/plan.md`
+     on line two with the actual path and the exact verdict on the final line. Check
+     `sdlc state` for a current review. If subagents are unavailable, tell the user the
      review did not run; do not review the plan yourself and call it independent.
    - Fix each Blocker and Major in `plan.md`. You wrote the plan, so your wish to dispute a
      finding is not evidence. Dispute it only with something the reviewer could have read: a

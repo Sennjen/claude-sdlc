@@ -328,7 +328,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
     // The approval does not wait for the review.
     await band.press({ key: 'approve' })
-    expect(fake.commands).toEqual(['sdlc approve spec'])
+    expect(fake.commands).toEqual(['sdlc approve spec --feature feat-a --sha256 ' + SHA])
   })
 
   test(`${surface}: the details show the design review of the waiting spec`, async ($, on) => {
@@ -356,6 +356,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await band.press({ key: 'verify' })
     expect(fake.ran).toEqual(['ai-sdlc:verify'])
     expect(fake.filled).toEqual([])
+  })
+
+  test(`${surface}: a pass on earlier code leaves verification available`, async ($, on) => {
+    fakeSdlc(on, { ...VERIFIED, verify: { ...VERIFIED.verify, current: false } })
+    const { band, actionKeys } = await details($, surface)
+    expect(await actionKeys()).toEqual(['build', 'verify', 'changes'])
+    expect(await band.find({ text: /^Previous change$/ })).toBeDefined()
   })
 
   test(`${surface}: actions in build after verify: review, show changes, close feature`, async ($, on) => {
@@ -543,7 +550,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(approve?.props.variant).toBe(surface === 'terminal' ? 'primary' : undefined)
 
     await ui.press({ key: 'approve' })
-    expect(fake.commands).toEqual(['sdlc approve spec'])
+    expect(fake.commands).toEqual(['sdlc approve spec --feature feat-a --sha256 ' + SHA])
     expect(fake.toasts).toContain('The user (Tester) APPROVED spec.md of `feat-a` (sha256 bbbbbbbbbbbb)')
     expect(await ui.find({ key: 'approve' })).toBeUndefined()
     // Claude reads what the press did as a note in the conversation, before the next prompt.
@@ -632,7 +639,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await band.redraw({ hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 120, ...SITE } as never)
     expect((await band.find({ key: 'approve' }))?.props.dimColor).toBeUndefined()
     await band.press({ key: 'approve' })
-    expect(fake.commands).toEqual(['sdlc approve spec'])
+    expect(fake.commands).toEqual(['sdlc approve spec --feature feat-a --sha256 ' + SHA])
   })
 
   test(`${surface}: a file changed since it was shown is not approved`, async ($, on) => {
@@ -670,9 +677,14 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface}: SDLC in the footer unfolds the band into the details`, async ($, on) => {
     const fake = fakeSdlc(on)
+    // The test engine has no native footer. Supply a mode and a second plugin's label.
+    on('ui.render', { component: 'SessionMode' }, (_$, e) => ({
+      type: 'Text', props: {}, children: [...e.props.modes, 'other-plugin'],
+    }))
     const footer = await mount($, surface, 'SessionMode')
     const band = await mount($, surface, 'AbovePrompt')
     expect(await footer.find({ text: /focus/ })).toBeDefined()
+    expect(await footer.find({ text: /other-plugin/ })).toBeDefined()
     expect(await band.find({ key: 'open-intent.md' })).toBeUndefined()
 
     await footer.press({ key: 'sdlc' })

@@ -21,7 +21,19 @@ class CodexHookTest(unittest.TestCase):
     write = test_hooks.HookTest.write
     cli = test_hooks.HookTest.cli
     prompt = test_hooks.HookTest.prompt
-    to_build = test_hooks.HookTest.to_build
+
+    def to_build(self, slug="feat-a"):
+        self.cli("new", slug, "--session", SID)
+        for stage in ("intent", "spec", "plan"):
+            if stage != "intent":
+                self.write("docs/sdlc/%s/%s.md" % (slug, stage), "# %s\n" % stage)
+            self.hook("stop")
+            self.assertIn("APPROVED", self.prompt("sdlc approve " + stage))
+
+    def reviewer_report(self, last_assistant_message):
+        self.hook("subagent-start", agent_id="reviewer", agent_type="default")
+        return self.hook("subagent-stop", agent_id="reviewer", agent_type="default",
+                         last_assistant_message=last_assistant_message)
 
     def hook(self, name, expect_error=False, **payload):
         data = {"session_id": SID, "cwd": self.root}
@@ -63,6 +75,7 @@ class CodexHookTest(unittest.TestCase):
         self.cli("new", "feat-a")
         spec = "*** Add File: docs/sdlc/feat-a/spec.md\n+# spec\n"
         self.assertEqual(self.patch(spec), "deny")
+        self.hook("stop")
         self.prompt("sdlc approve intent")
         self.assertEqual(self.patch(spec), "allow")
         self.assertEqual(self.patch("*** Add File: docs/sdlc/feat-a/plan.md\n+# plan\n"), "deny")
@@ -77,6 +90,7 @@ class CodexHookTest(unittest.TestCase):
     def test_multi_file_patch_checks_after_an_off_plan_file(self):
         self.to_build()
         self.write("docs/sdlc/feat-a/plan.md", "# plan\n## Files affected\n- `src/app.js`\n")
+        self.hook("stop")
         self.prompt("sdlc approve plan")
         body = "*** Add File: src/other.js\n+new\n"
         body += "*** Update File: docs/sdlc/feat-a/approvals.json\n@@\n-old\n+new\n"
@@ -194,10 +208,9 @@ class CodexHookTest(unittest.TestCase):
     def test_review_marker_records_only_active_feature_and_tracks_staleness(self):
         self.to_build()
         for text in ("READY FOR HUMAN REVIEW", "SDLC REVIEW: other-feature\nREADY FOR HUMAN REVIEW"):
-            self.hook("subagent-stop", agent_type="default", last_assistant_message=text)
+            self.reviewer_report(text)
             self.assertIsNone(self.state()["review"])
-        self.hook("subagent-stop", agent_type="default",
-                  last_assistant_message="SDLC REVIEW: feat-a\nREADY FOR HUMAN REVIEW")
+        self.reviewer_report("SDLC REVIEW: feat-a\nREADY FOR HUMAN REVIEW")
         self.assertEqual(self.state()["review"]["verdict"], "ready")
         self.assertTrue(self.state()["review"]["current"])
         self.write("src/app.js", "changed\n")
@@ -205,23 +218,20 @@ class CodexHookTest(unittest.TestCase):
 
     def test_security_marker_records_its_own_verdict(self):
         self.to_build()
-        self.hook("subagent-stop", agent_type="default",
-                  last_assistant_message="SDLC SECURITY REVIEW: other-feature\nCHANGES REQUIRED")
+        self.reviewer_report("SDLC SECURITY REVIEW: other-feature\nCHANGES REQUIRED")
         self.assertIsNone(self.state()["security"])
-        self.hook("subagent-stop", agent_type="default",
-                  last_assistant_message="SDLC SECURITY REVIEW: feat-a\nFindings: 1 Blocker\nCHANGES REQUIRED")
+        self.reviewer_report("SDLC SECURITY REVIEW: feat-a\nFindings: 1 Blocker\nCHANGES REQUIRED")
         self.assertEqual(self.state()["security"]["verdict"], "changes")
         self.assertIsNone(self.state()["review"])
 
     def test_design_marker_records_the_waiting_document(self):
         self.cli("new", "feat-a")
+        self.hook("stop")
         self.prompt("sdlc approve intent")
         self.write("docs/sdlc/feat-a/spec.md", "# spec\n")
-        self.hook("subagent-stop", agent_type="default",
-                  last_assistant_message="SDLC DESIGN REVIEW: other-feature\nCHANGES REQUIRED")
+        self.reviewer_report("SDLC DESIGN REVIEW: other-feature\nCHANGES REQUIRED")
         self.assertIsNone(self.state()["design"])
-        self.hook("subagent-stop", agent_type="default",
-                  last_assistant_message="SDLC DESIGN REVIEW: feat-a\nArtifact: docs/sdlc/feat-a/spec.md\n"
+        self.reviewer_report("SDLC DESIGN REVIEW: feat-a\nArtifact: docs/sdlc/feat-a/spec.md\n"
                                          "Findings: 1 Major\nCHANGES REQUIRED")
         self.assertEqual((self.state()["design"]["verdict"], self.state()["design"]["current"]), ("changes", True))
         self.assertIsNone(self.state()["review"])
@@ -247,6 +257,55 @@ class CodexHookTest(unittest.TestCase):
         self.assertEqual(self.decision("update_plan", {"plan": []}), "allow")
         self.assertEqual(self.hook("post-tool", tool_name="view_image", tool_input={}), {})
 
+    def test_post_tool_matcher_avoids_unrelated_calls(self):
+        config = json.loads((PLUGIN / "hooks/codex.json").read_text())
+        matcher = re.compile(config["hooks"]["PostToolUse"][0]["matcher"])
+        for tool in ("Bash", "apply_patch", "exec_command", "mcp__codex_apps__github__create_pull_request",
+                     "mcp__gitlab__openMergeRequest"):
+            self.assertRegex(tool, matcher)
+        for tool in ("view_image", "update_plan", "mcp__github__get_pull_request", "spawn_agent"):
+            self.assertNotRegex(tool, matcher)
+
+    def test_review_dispatch_rejects_stale_unpaired_or_malformed_reports(self):
+        self.to_build()
+        report = "SDLC REVIEW: feat-a\nREADY FOR HUMAN REVIEW"
+        self.hook("subagent-stop", last_assistant_message=report)
+        self.assertIsNone(self.state()["review"])
+        self.hook("subagent-stop", agent_id="missing", last_assistant_message=report)
+        self.assertIsNone(self.state()["review"])
+        for i, body in enumerate((report + "\nExtra text", report + "?", report + " ", " " + report,
+                                  "SDLC REVIEW: wrong\n" + report)):
+            self.hook("subagent-start", agent_id=str(i))
+            self.hook("subagent-stop", agent_id=str(i), last_assistant_message=body)
+            self.assertIsNone(self.state()["review"])
+        self.hook("subagent-start", agent_id="old")
+        self.write("src/app.js", "changed during review\n")
+        self.hook("subagent-stop", agent_id="old", last_assistant_message=report)
+        self.assertIsNone(self.state()["review"])
+        self.hook("subagent-start", agent_id="new")
+        self.hook("subagent-stop", agent_id="new", last_assistant_message=report)
+        self.assertTrue(self.state()["review"]["current"])
+        self.write("REVIEW.md", "Updated review policy\n")
+        self.assertFalse(self.state()["review"]["current"])
+        self.assertFalse(list(Path(self.path(".sdlc/reviewers")).glob("*.json")))
+
+    def test_design_review_requires_exact_path_and_unchanged_document(self):
+        self.cli("new", "feat-a")
+        self.hook("stop")
+        self.prompt("sdlc approve intent")
+        self.write("docs/sdlc/feat-a/spec.md", "first")
+        report = "SDLC DESIGN REVIEW: feat-a\nArtifact: docs/sdlc/feat-a/spec.md\nREADY FOR HUMAN REVIEW"
+        self.hook("subagent-start", agent_id="reviewer")
+        self.write("docs/sdlc/feat-a/spec.md", "second")
+        self.hook("subagent-stop", agent_id="reviewer", last_assistant_message=report)
+        self.assertIsNone(self.state()["design"])
+        self.hook("subagent-start", agent_id="wrong")
+        self.hook("subagent-stop", agent_id="wrong", last_assistant_message=report.replace("/feat-a/", "/feat-b/"))
+        self.assertIsNone(self.state()["design"])
+        self.hook("subagent-start", agent_id="fresh")
+        self.hook("subagent-stop", agent_id="fresh", last_assistant_message=report)
+        self.assertTrue(self.state()["design"]["current"])
+
     def test_packaged_hooks_run_with_a_plugin_path_containing_spaces(self):
         link = Path(self.path("plugin with spaces"))
         link.symlink_to(PLUGIN, target_is_directory=True)
@@ -256,7 +315,8 @@ class CodexHookTest(unittest.TestCase):
                  ("PreToolUse", "apply_patch", {"tool_input": {"command":
                   "*** Begin Patch\n*** Add File: src/new.js\n+x\n*** End Patch"}}),
                  ("PostToolUse", "Bash", {"tool_input": {"command": "git status"}}),
-                 ("SubagentStop", None, {"agent_type": "default"}),
+                 ("SubagentStart", None, {"agent_type": "default", "agent_id": "test"}),
+                 ("SubagentStop", None, {"agent_type": "default", "agent_id": "test"}),
                  ("Stop", None, {}))
         for event, tool, payload in cases:
             with self.subTest(event=event):

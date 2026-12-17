@@ -1,6 +1,5 @@
 """Read-only status snapshots and guarded human actions for the Codex chat UI."""
 import argparse
-import hashlib
 import html
 import json
 import os
@@ -103,21 +102,13 @@ def progress(p, slug):
 
 def view(p, sid):
     """Bind a card to its repository, session, artifacts, code, and test-lock instance."""
-    state = p.state_dict(sid)
+    snapshot = sdlc.Snapshot(p)
+    state = p.state_dict(sid, snapshot)
     state["progress"] = progress(p, state["active"])
-    current = sdlc.fingerprint(p)
-    change = sdlc.fingerprint(p, sdlc.base_ref(p))
-    state["code_changed"] = change not in (None, "clean")
     sess = p.session(sid) if sid else {}
-    # A commit keeps the code a pass checked: compare against the commit the pass was taken
-    # against. A session from before last_pass_change compares the uncommitted changes.
-    if "last_pass_change" in sess:
-        base = sess.get("last_pass_base")
-        passed = (sdlc.fingerprint(p, base) if base else change) == sess["last_pass_change"]
-    else:
-        passed = sess.get("last_pass_fp") == current
-    state["verify"]["current"] = not state["verify"]["commands"] or bool(
-        sid and state["verify"]["last"] and state["verify"]["last"]["ok"] and passed)
+    base = sess.get("baseline_base") or snapshot.base()
+    change = snapshot.change(base)
+    state["code_changed"] = change not in (None, "clean")
     lock = os.path.join(p.state, "tests-locked")
     try:
         stat = os.stat(lock)
@@ -130,11 +121,10 @@ def view(p, sid):
     bound = {"root": p.root, "session": sid, "active": state["active"],
              "stages": state["stages"], "features": state["features"],
              "fasttrack": state["fasttrack"], "progress": state["progress"],
-             "verify_commands": state["verify"]["commands"],
+             "verify_policy": sdlc.verify_policy(p.cfg),
              "pr": state["pr"]["url"] if state["pr"] else None,
-             "lock": lock_version, "change": change}
-    token = hashlib.sha256(json.dumps(bound, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    return state, token
+             "lock": lock_version, "base": base, "change": change}
+    return state, sdlc.digest_json(bound)
 
 
 def review_text(review):
@@ -180,6 +170,8 @@ def actions(state, token, sid):
     elif (state["progress"]["total"] > state["progress"]["done"]
           or (not state["code_changed"] and state["verify"]["last"] is None)):
         add("build", "Continue building", skill="build")
+    elif not state["verify"]["commands"]:
+        add("review", "Review changes", skill="review")
     elif not state["verify"]["current"]:
         add("verify", "Run verification", skill="verify")
     elif all(review_text(state[kind]) == "ready" for kind in ("review", "security")):
@@ -334,16 +326,58 @@ def render_html(p, sid=None, language="en"):
     return re.sub(r"@@([A-Z_]+)@@", lambda match: replacements[match.group(1)], template)
 
 
+def render_text(p, sid, language):
+    """Terminal-safe status without client directives, HTML or replayable action tokens."""
+    def label(text):
+        return translate(text, language)
+
+    if not p:
+        return "SDLC · %s\n$ai-sdlc:init" % label("Not enabled")
+    state, token = view(p, sid)
+    lines = ["SDLC · " + (state["active"] or label("No active feature"))]
+    if state["active"]:
+        lines.append(" · ".join("%s %s" % (stage, label(info["state"]))
+                                for stage, info in state["stages"].items()))
+    if state["progress"]["total"]:
+        lines.append(label("Plan progress") + " {done}/{total}".format(**state["progress"]))
+    last = state["verify"]["last"]
+    check = "not run" if not last else ("passed" if last["ok"] else "failed")
+    if not state["verify"]["commands"]:
+        check = "not configured"
+    elif last and last["ok"] and not state["verify"]["current"]:
+        check = "previous change"
+    for key, value in (("Code changes", state["code_gate"]),
+                       ("Tests", "locked" if state["tests_locked"] else "unlocked"),
+                       ("Verification", check), ("Review", review_text(state["review"])),
+                       ("Security", review_text(state["security"]))):
+        lines.append("%s · %s" % (label(key), label(value)))
+    if design_shown(state):
+        lines.append(label("Design review") + " · " + label(review_text(state["design"])))
+    if state["fasttrack"]:
+        lines.append(label("Fast-track is active."))
+    if state["pr"]:
+        lines.append(state["pr"]["url"])
+    for item in actions(state, token, sid):
+        command = item["command"] or "$ai-sdlc:" + item["skill"]
+        lines.append("%s · %s" % (label(item["label"]), command.split(" --feature ")[0]))
+    return "\n".join(lines)
+
+
 def chat(p, argv):
     parser = argparse.ArgumentParser(prog="sdlc chat")
     parser.add_argument("--session")
-    parser.add_argument("--html", action="store_true", help="emit an inline interactive fragment")
+    formats = parser.add_mutually_exclusive_group()
+    formats.add_argument("--html", action="store_true", help="emit an inline interactive fragment")
+    formats.add_argument("--text", action="store_true", help="emit plain terminal text")
     parser.add_argument("--language", choices=("en", "uk", "ru"), default="en")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return exc.code
-    print(render_html(p, args.session, args.language) if args.html else render(p, args.session))
+    if args.html or args.text:
+        print((render_html if args.html else render_text)(p, args.session, args.language))
+    else:
+        print(render(p, args.session))
     return 0
 
 
@@ -375,24 +409,15 @@ def resolve_action(p, sid, line):
                 (action_id, target, skill, " with argument `" + argument + "`" if argument else ""))
 
 
-def prompt_context(p, sid):
-    command = "CLAUDE_PROJECT_DIR=%s %s chat" % (
-        shlex.quote(p.root), shlex.quote(os.path.join(sdlc.PLUGIN_ROOT, "bin", "sdlc")))
-    if sid:
-        command += " --session " + shlex.quote(sid)
-    return ("[SDLC chat UI] In the primary agent's user-facing final response, append a fresh "
-            "interactive SDLC block. Immediately before responding, run this read-only renderer:\n"
-            + command + " --html\nAdd --language uk or --language ru to match the user's language. "
-            "Redirect its literal HTML output into a new sdlc-status-UNIQUE_ID.html file in this task's "
-            "writable visualization directory outside the repository. If none is supplied, use "
-            + shlex.quote(os.path.join(p.art, "_ui")) + " as the task-owned output directory. "
-            "Do not save it among code files: that would expire its own snapshot token. Read the file "
-            "back, then emit its absolute path using this exact content-reference syntax, outside "
-            "code fences:\nvisualize{\"path\":\"/absolute/path/sdlc-status.html\"}\n"
-            "Do not substitute a Markdown list or :codex-followup directives for the buttons. "
-            "Preserve the generated data-prompt values exactly. Never execute button "
-            "prompts or click human-only actions yourself. Read the card again after edits. "
-            "Do not add cards to subagent reports. The card is a snapshot; earlier messages do "
-            "not update in place. If inline visualizations are unavailable in the client, clearly "
-            "report that limitation and use the plain sdlc chat output as text; do not claim it "
-            "has working buttons.")
+def prompt_context(p, sid, card=False):
+    cli = shlex.quote(os.path.join(sdlc.PLUGIN_ROOT, "bin", "sdlc"))
+    session = " --session " + shlex.quote(sid) if sid else ""
+    hint = "[SDLC CLI] %s <command>%s (state, new, verify, chat). " % (cli, session)
+    if not card:
+        return hint + "Use ai-sdlc:status at decision points or on request. Otherwise keep status brief."
+    return (hint + "[SDLC chat UI] Run " + cli + " chat" + session + " --html"
+            " (add --language uk or ru as appropriate). Save the exact output to a new file in the task's "
+            "visualization directory or, only if Git ignores it, " + shlex.quote(os.path.join(p.art, "_ui")) +
+            '. Otherwise use --text. Embed it as visualize{"path":"/absolute/path/sdlc-status.html"}. '
+            "Never execute button prompts. Do not add cards to subagent reports. "
+            "Without inline rendering use --text instead of --html.")
