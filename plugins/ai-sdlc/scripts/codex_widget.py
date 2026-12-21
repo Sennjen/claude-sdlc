@@ -21,7 +21,7 @@ def render_widget(project, sid, language="en", desktop=False):
     def status(value):
         if value in ("Ready", "passed", "ready", "approved"):
             tone = "sdlc-good"
-        elif value in ("Check setup", "stale", "previous change", "changes"):
+        elif value in ("Check setup", "stale", "previous change", "changes", "unverified", "legacy"):
             tone = "sdlc-warn"
         elif value == "failed":
             tone = "sdlc-fail"
@@ -119,6 +119,11 @@ def render_widget(project, sid, language="en", desktop=False):
         summary = label("Verification") + " · " + status(state["verify"])
         if active:
             checks.extend([(label("Review"), status(state["review"])), (label("Security"), status(state["security"]))])
+            if state["stage"] == "build":
+                checks.extend([(label("Risk"), label(state["risk"])), (label("PR readiness"), status(state["publication"]))])
+                if state["test_design"]:
+                    checks.extend([(label("Test design"), status(state["test_design"])),
+                                   (label("Test review"), status(state["test_review"]))])
             if state["design"]:
                 checks.append((label("Design review"), status(state["design"])))
         details = rows(checks + diagnostics)

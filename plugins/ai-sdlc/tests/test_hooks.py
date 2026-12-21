@@ -133,7 +133,9 @@ class HookTest(unittest.TestCase):
         self.assertIn("skipped spec", self.prompt("sdlc skip spec tiny fix"))
         self.write("docs/sdlc/fix-b/plan.md", "# plan\n")
         self.prompt("sdlc approve plan")
-        self.assertEqual(self.edit("src/app.js"), "allow")
+        self.assertEqual(json.loads(self.cli("state")[1])["stage"], "build")
+        self.assertEqual(self.edit("src/app.js"), "deny")  # Still requires a locked reproduction.
+        self.assertEqual(self.edit("tests/test_fix.py"), "allow")
 
     def test_agent_cannot_touch_state(self):
         self.cli("new", "feat-a")
@@ -533,8 +535,10 @@ class HookTest(unittest.TestCase):
         with open(os.path.join(os.path.dirname(HERE), "skills", "init", "config-template.json")) as f:
             template = json.load(f)
         for key, value in sdlc.DEFAULTS.items():
-            if key != "verify":
+            # The template suggests high-risk paths. The default applies none to existing projects.
+            if key not in ("verify", "high_risk_paths"):
                 self.assertEqual(template.get(key), value, key)
+        self.assertEqual(sdlc.DEFAULTS["high_risk_paths"], [])
 
     def test_deploy_gate_ignores_mentions(self):
         self.write("sdlc.config.json", json.dumps({"verify": [], "gated_commands": GATED}))
@@ -701,7 +705,8 @@ class HookTest(unittest.TestCase):
         self.assertEqual(set(state), {"enabled", "root", "active", "stage", "stage_state", "stage_label",
                                       "next_skill", "code_gate", "artifact", "stages", "features",
                                       "tests_locked", "fasttrack", "verify", "design_review", "design",
-                                      "review", "security", "pr", "done"})
+                                      "review", "security", "pr", "done", "test_design", "test_review",
+                                      "test_review_required", "progress", "risk"})
         self.assertEqual(set(state["stages"]["intent"]), {"state", "path", "sha256", "approved_sha256",
                                                           "by", "at", "reason"})
         self.assertEqual(state["artifact"], "docs/sdlc/feat-a/intent.md")
@@ -720,6 +725,14 @@ class HookTest(unittest.TestCase):
         self.hook("subagent-stop", agent_type=agent, last_assistant_message=text)
         return json.loads(self.cli("state", "--session", SID)[1])[kind]
 
+    def test_verdict_must_be_an_exact_final_line(self):
+        self.to_build()
+        for bad in ("Not READY FOR HUMAN REVIEW because tests failed", "READY FOR HUMAN REVIEW\nmore",
+                    "CHANGES REQUIRED or READY FOR HUMAN REVIEW", "READY FOR HUMAN REVIEW ",
+                    "CHANGES REQUIRED\nREADY FOR HUMAN REVIEW"):
+            self.assertIsNone(self.review(bad), bad)
+        self.assertEqual(self.review("Summary\r\nREADY FOR HUMAN REVIEW\r\n")["verdict"], "ready")
+
     def test_review_verdict_follows_the_change(self):
         sh(self.root, "git", "checkout", "-qb", "feat/a")
         self.to_build()
@@ -727,9 +740,8 @@ class HookTest(unittest.TestCase):
         self.assertIsNone(self.review("READY FOR HUMAN REVIEW", agent="Explore"))
         self.assertIsNone(self.review("no verdict line"))
         self.assertEqual(self.review("[Major] src/app.js:1 - x\nCHANGES REQUIRED")["verdict"], "changes")
-        # A line that names both verdicts reads as changes required.
-        self.assertEqual(self.review("Verdict: CHANGES REQUIRED, not READY FOR HUMAN REVIEW")["verdict"],
-                         "changes")
+        # A report that cannot be recorded voids the verdict it would have replaced.
+        self.assertIsNone(self.review("Verdict: CHANGES REQUIRED, not READY FOR HUMAN REVIEW"))
         review = self.review("AC coverage ...\nREADY FOR HUMAN REVIEW")
         self.assertEqual((review["verdict"], review["current"]), ("ready", True))
         # Committing on the feature branch keeps the review; a docs change does too.
@@ -894,10 +906,14 @@ class HookTest(unittest.TestCase):
 
     def test_subagent_stop_matcher_covers_both_reviewers(self):
         with open(os.path.join(os.path.dirname(HERE), "hooks", "hooks.json"), encoding="utf-8") as f:
-            matcher = json.load(f)["hooks"]["SubagentStop"][0]["matcher"]
-        for agent in ("ai-sdlc:sdlc-reviewer", "ai-sdlc:sdlc-security-reviewer"):
+            hooks = json.load(f)["hooks"]
+        matcher = hooks["SubagentStop"][0]["matcher"]
+        for agent in ("ai-sdlc:sdlc-reviewer", "ai-sdlc:sdlc-security-reviewer", "ai-sdlc:sdlc-design-reviewer",
+                      "ai-sdlc:sdlc-test-reviewer"):
             self.assertTrue(re.search(matcher, agent), agent)
         self.assertIsNone(re.search(matcher, "Explore"))
+        # The start snapshot and the report must cover the same reviewers.
+        self.assertEqual(hooks["SubagentStart"][0]["matcher"], matcher)
 
     def test_review_from_subagent_handback(self):
         self.to_build()

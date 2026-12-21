@@ -29,6 +29,15 @@ The security reviewer checks every PR separately from the passes above: AuthN/Au
 validation, injection, secrets, PII in logs, dependency risk. It reports only vulnerabilities
 this change introduces, each with a concrete exploit.
 
+## Test evidence
+
+- For each acceptance criterion, identify a test that would fail on a plausible incorrect
+  implementation. Check the assertion, paths exercised and reported result.
+- For bug fixes and incidents verify that the regression failed before the production edit
+  and that the same test passed afterward.
+- For high-risk changes review caller compatibility, integration and recovery results.
+  Record any untested failure path or surviving mutation and its likely impact.
+
 ## Do not report
 
 - Anything CI or the verify commands in `sdlc.config.json` already enforce: formatting, lint,
@@ -58,4 +67,4 @@ this change introduces, each with a concrete exploit.
 ## Human review required
 
 - Paths owned in CODEOWNERS, auth, payments, data migrations, infrastructure, public APIs.
-- Any PR opened while an agent pass still reports a Blocker.
+- Resolve all blocking findings before publishing.

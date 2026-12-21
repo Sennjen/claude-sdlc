@@ -19,9 +19,9 @@ from Anthropic Academy. This plugin is an independent project, not made or endor
   reopens its approval. Claude cannot approve for you.
 - **A design review.** Before you approve a spec or a plan, the `sdlc-design-reviewer` agent
   reads it with no chat history and reports unclear text, gaps against the intent, decisions
-  left to the implementer and files that do not exist. It advises; it does not block approval.
+  left to the implementer and files that do not exist. High-risk plans need a ready verdict.
 - **A code gate.** Code edits wait for an approved intent, spec and plan whose hashes still match.
-  Small changes can skip the ceremony with `sdlc trivial`.
+  Changes with no new behavior can use `sdlc trivial`.
 - **A Definition of Done.** When code changed, the `Stop` hook runs your verify commands and sends
   Claude back on a failure.
 - **Locked tests for bug fixes.** Tests written to reproduce a bug stay read-only until you unlock
@@ -33,6 +33,13 @@ from Anthropic Academy. This plugin is an independent project, not made or endor
   separately for vulnerabilities the change introduces.
 - **A status bar.** A band above the prompt shows the feature, its stage and the one action that
   moves it on, such as `Approve spec`. The prompt's typeahead completes `sdlc ...` commands.
+- **PR readiness.** Both clients check baseline, scope, verified steps, test mappings and
+  current verdicts before recognized PR creation calls. High-risk features also require
+  independent test design and a final review of counterexamples. After two matching
+  failures the agent requests an independent diagnosis.
+
+See the [quality guide](https://github.com/Sennjen/claude-sdlc/blob/main/docs/quality.md)
+for the full command sequence, CI contract, metrics and upgrading active features.
 
 ## Get started
 
@@ -63,13 +70,13 @@ Each example starts in a project where `/ai-sdlc:init` has run.
   commands.
 - **A bug fix.** Ask Claude: "Fix: the CSV export drops the last row." Claude records a bug-fix
   intent. For a small fix, type `sdlc skip spec <reason>` after you approve the intent, then
-  approve the plan. Claude writes a test that reproduces the bug, confirms that it fails, and runs
-  `sdlc lock-tests`. The test stays read-only while Claude fixes the code, so the fix cannot bend
-  the test. Type `sdlc unlock tests` when you want to edit tests again.
+  approve the plan. Claude runs `sdlc baseline`, adds a regression test, checks the failure
+  with `sdlc reproduce --expect TEXT` and runs `sdlc lock-tests`. The test stays read-only
+  through the fix. Type `sdlc unlock tests` to allow changes to tests again.
 - **Review and PR.** When every plan step is done, ask Claude: "Review the change and open a PR."
   Claude runs `/ai-sdlc:review`: the `sdlc-reviewer` and `sdlc-security-reviewer` agents check the
   diff with fresh context. A review alone ends with findings. Request fixes explicitly.
-  Publishing requires a current verification pass and two current ready verdicts.
+  Publishing requires a passing readiness check, including all required reviews.
   A requested PR opens as a draft by default.
 
 ## Codex
@@ -83,7 +90,8 @@ Set `"codex_auto_panel": false` in `sdlc.config.json` for manual requests only.
 Only an explicit request such as `sdlc panel` opens the live browser view. Terminals use
 `sdlc chat --session ID --text`. Run `bin/sdlc doctor` from the target project, selecting
 `--desktop` or `--codex PATH` as needed. Verify all six hooks after an update.
-Use the session from `[SDLC CLI]` to select features and run `verify --session ID`.
+Use `[SDLC CLI]` in both clients. Run `baseline`, `reproduce --expect TEXT` for a fix,
+`lock-tests` for a reproduced failure, `step N`, `verify` and `readiness` with `--session ID`.
 Cloud orchestration skips local command hooks. Old buttons
 expire when their displayed state changes. Protected edits and gated deploys are denied and
 require a user action outside the agent.

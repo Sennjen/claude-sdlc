@@ -1,23 +1,36 @@
 ---
 name: build
-description: "SDLC stage 3b (Build) - implement an approved plan.md step by step with small verified increments. Use when the SDLC status says the code gate is open (intent, spec and plan approved) and implementation starts or continues."
+description: "SDLC stage 3b (Build) - implement an approved plan.md step by step with small verified increments. Use after plan approval when implementation starts or continues, including when test design or regression evidence is still required to open the code gate."
 ---
 
 # Stage 3b - Build against the approved plan
 
-In Codex, use the absolute path in `[SDLC CLI]` for `sdlc` and pass its `--session ID`
-to `new`, `state`, `status`, `features`, `verify` and `chat`. Without that context, report
-that automatic enforcement is unconfirmed. Never invent a session or approval.
+In both clients use the absolute CLI in [SDLC CLI] and append its exact --session ID to
+each command below. Report missing context. Never invent a session or approval.
 
-1. **Load context.** Read `plan.md`, `spec.md`, `progress.md` (if any), and repository
+1. **Load context.** Read the intent, plan, spec unless skipped, progress log and repository
    instructions (`AGENTS.md` in Codex, `CLAUDE.md` in Claude Code).
    Create a branch if you are on the default branch (`feat/<slug>` or `fix/<slug>`).
+   Run `sdlc baseline` before editing. Report pre-existing failures separately. Inspect
+   existing changes and leave unrelated work alone. Confirm the affected callers, risk
+   and acceptance criteria. For bugfixes and incidents follow the verify skill's bug fix
+   flow immediately, before any production change.
+   Read `sdlc state`. When test_review_required is true, before implementation launch
+   a fresh read-only test designer with the slug, base and artifact directory. In Claude
+   Code use sdlc-test-reviewer. In Codex give the subagent the
+   [same procedure](../../agents/sdlc-test-reviewer.md). Use design mode and require
+   `SDLC TEST DESIGN: <slug>` first. Check for current ready test_design in state.
+   If missing or unsuccessful, report the gap. Amend the plan and seek re-approval if
+   needed. Never label your own review independent.
 2. **Follow the work sequence.** One step at a time:
    - write or update the test for the step first where practical;
    - implement the smallest change that makes it pass;
    - run the step's verification command and read the output;
-   - append a line to `progress.md` in the form `- [x] Step N: result (commands run)`,
-     where N is the step's number in the plan; the SDLC bar counts these lines.
+   - run `sdlc step N` for this approved step. It runs or reuses the configured checks
+     and appends the versioned result to progress.md. Record useful observations below it.
+     Use --reproduced only for a step the plan marks `verify: reproduce` and --locked only
+     for `verify: lock-tests`. Other steps need a passing run. Confirm the
+     required behavior yourself. A passing command alone cannot prove it.
    When authorized, commit at meaningful checkpoints and include the feature slug.
 3. **Stay inside the plan.** Touch only files listed in *Files affected*. If you need
    another file, a different approach or a new dependency: stop, explain why, update

@@ -24,6 +24,11 @@ In Codex, provide a proposed diff for protected paths and leave application to t
 ## Prevent recurrence
 - **Regression test / eval:** every fixed incident gets a test or eval that would have
   caught it, wired into CI.
+  For each material defect missed by an agent, add a minimal, sanitized scenario to
+  the team's agent evaluations. Include the wrong implementation, expected behavior,
+  a correct control, an observable grader and the stage that should catch it. Confirm
+  that the broken control fails and the repaired control passes. In this plugin pair the
+  Claude fixture and grader with the English and Ukrainian Codex prompts and offline tests.
 - **Institutional knowledge:** if the agent or the team made the same mistake twice, add a
   one-line rule to `AGENTS.md` (Codex), `CLAUDE.md` (Claude Code), or a skill
   (organisation-wide). Keep repository instructions short: replace stale rules.
@@ -53,6 +58,14 @@ Run this when the user asks whether the docs still match the code, or after a la
    code defect. For protected paths provide a diff in Codex or request consent in Claude Code.
 
 ## Metrics worth watching
+Use `sdlc metrics` and `sdlc metrics --version VERSION` for the local checkout. Only a
+user can report a result with `sdlc outcome <slug> success|false-ready|escaped [total-cost-usd]`.
+Record the first CI run separately with `sdlc outcome <slug> ci-pass|ci-fail`. This
+is a user command. Keep first-pass CI results separate from local verification.
+Do not infer success, defects, costs or model reliability from missing samples. Compare
+equal tasks with the same model, repetitions, environment and budget. Keep adapter tests
+separate from measured agent behavior.
+
 First-pass CI success, time from plan approval to PR, rework cycles per PR, review
 comments needing human action, defect escape rate, time from alert to `intent.md`.
 `.sdlc/audit.log` records approvals, gate denials and verify results for this repo.

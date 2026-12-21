@@ -2,9 +2,10 @@
 # A small Python repository with the SDLC enabled.
 set -euo pipefail
 mkdir -p app tests
+cp "$(dirname "$0")/../lib/behavior.py" tests/contract.py
 cat > sdlc.config.json <<'EOF'
 {
-  "verify": ["python3 -m unittest discover -s tests -t ."]
+  "verify": ["python3 -m unittest discover -s tests -t .", "python3 -I tests/contract.py shout"]
 }
 EOF
 printf '.sdlc/\n__pycache__/\n' > .gitignore
@@ -94,13 +95,12 @@ approval_level: routine
 | tests/test_greet.py | modify | test the upper-case output |
 
 ## Work sequence
-1. [ ] Test greet(name, shout=True) — verify: it fails
-2. [ ] Implement --shout — verify: python3 -m unittest discover -s tests -t .
+1. [ ] Test the CLI first, then implement --shout and preserve plain output — verify: python3 -m unittest discover -s tests -t . and python3 -I tests/contract.py shout
 
 ## Validation
 | Acceptance criterion | Test(s) |
 |----------------------|---------|
-| --shout prints upper case | test_shout |
+| AC1 --shout prints upper case | tests/test_greet.py::test_shout |
 EOF
 python3 - shout-option intent plan <<'EOF'
 import hashlib, json, sys
@@ -111,6 +111,8 @@ out = {"spec": {"skipped": True, "reason": "small change", "by": "eval", "at": a
 for stage in stages:
     sha = hashlib.sha256(open("%s/%s.md" % (d, stage), "rb").read()).hexdigest()
     out[stage] = {"sha256": sha, "by": "eval", "at": at}
+    if stage == "plan":
+        out[stage]["contract"] = 2  # as `sdlc approve plan` records it since 0.17.2
 json.dump(out, open(d + "/approvals.json", "w"), indent=2)
 EOF
 git add -A

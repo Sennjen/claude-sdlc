@@ -2,6 +2,8 @@
   "artifacts_dir": "docs/sdlc",
   "verify": ["npm test", "npm run lint", "npm run typecheck"],
   "verify_timeout_sec": 600,
+  "high_risk_verify": [],
+  "high_risk_paths": ["**/auth/**", "**/payments/**", "**/migrations/**", "**/infra/**", "**/infrastructure/**", "**/*.tf", "**/openapi.*"],
   "ungated_paths": ["docs/**", "**/*.md", "**/*.mdx", ".gitignore"],
   "protected_paths": ["sdlc.config.json", "**/.claude/settings*.json", "**/.claude/hooks/**", "**/.claude/agents/**", "**/.claude/skills/**", "**/.claude/commands/**", "**/.claude/rules/**", "**/.claude/output-styles/**", ".mcp.json", "**/CLAUDE.md", "**/CLAUDE.local.md", "REVIEW.md", "**/AGENTS.md", "**/AGENTS.override.md", "**/.codex/config.toml", "**/.codex/hooks.json", "**/.codex/hooks/**", "**/.codex/agents/**", "**/.codex/skills/**", "**/.codex/rules/**", "**/.agents/skills/**", "**/.agents/plugins/**"],
   "test_paths": ["**/test/**", "**/tests/**", "**/__tests__/**", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.py", "**/*Test.*", "**/*Tests.*"],

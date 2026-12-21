@@ -20,6 +20,10 @@ The default artifact directory is `docs/sdlc/`. The project can set another `art
   identifiers, user-provided reasons, approvals, gate decisions, errors and check outcomes.
   New entries omit raw shell command arguments and verification output. Older logs can
   still contain them. Avoid secrets in reasons, configuration, file names and URLs.
+- Local quality records include test and input hashes, command indexes, normalized failure
+  digests, short hashes of normalized output lines of a failing baseline check, risk, step results and plugin version. Optional user outcome reports and USD costs
+  stay in the local audit log. The versioned step log in progress.md is intended for Git.
+  Avoid secrets in the expected failure fragment, which appears in the CLI invocation.
 - A Codex status card is an HTML snapshot. It can contain project paths, artifact names,
   status, a PR link and action prompts with state tokens. The status skill saves it in
   the task's visualization directory or a Git-ignored `_ui/` in the artifact directory.

@@ -19,7 +19,11 @@ missing or risky in it, and name the strongest alternative. Agree once the idea 
 against that, not before. No praise.
 
 1. **Read** `intent.md`, repository instructions (`AGENTS.md` in Codex, `CLAUDE.md` in
-   Claude Code), and the code areas named under affected systems.
+   Claude Code), and the code areas named under affected systems. Trace at least one current
+   flow end to end. Search for callers, tests, shared components and deployed consumers.
+   Under *Current system and impact* cite evidence for each material claim, distinguish
+   hypotheses, and list the behavior that must survive the change. For a defect connect
+   the trigger to its root cause. Resolve uncertainty that could change the design.
 2. **Apply organisational constraints.** Read the repository rules and any policies that
    the user or project explicitly requires. Use other skills only when their procedures
    help with this design. Distinguish mandatory rules from recommendations and cite their
@@ -27,7 +31,9 @@ against that, not before. No praise.
 3. **Resolve open questions.** Answer each open question from the intent, with the user
    where needed. Anything unresolved stays listed and blocks approval.
 4. **Write the spec.** Requirements are testable; acceptance criteria use Given/When/Then
-   and map 1:1 to tests later. Design covers only what is needed: components, data
+   and stable IDs (AC1, AC2, ...). For each requirement consider a normal case, a boundary,
+   an invalid input or dependency failure, a preserved behavior and a general invariant.
+   Keep the applicable, distinct cases with exact outcomes. Design covers components, data
    model, API contracts, UX flows, migrations, rollout/feature flags. For each decision a
    reviewer could question (a data model, a library, where the logic lives, sync or
    async), record under *Alternatives considered* the option you rejected and why. A
@@ -57,7 +63,7 @@ against that, not before. No praise.
      subagent. In Codex, a fresh read-only subagent with the
      [design reviewer procedure](../../agents/sdlc-design-reviewer.md); its first output line
      must be `SDLC DESIGN REVIEW: <slug>`. Require `Artifact: <artifacts_dir>/<slug>/spec.md`
-     on line two with the actual path and the exact verdict on the final line. Check
+     on line two with the actual path, without formatting, and the exact verdict on the final line. Check
      `sdlc state` for a current review. If subagents are unavailable, tell the user the
      review did not run; do not review the spec yourself and call it independent.
    - Compare its paraphrase with what you and the user meant. Where it differs, the spec is

@@ -104,26 +104,32 @@ the feature worktree as the project in Codex and select `sdlc feature <slug>` th
 
 ## Verification and reviews
 
+[Quality checks](quality.md) explains baseline, reproduction, per-step evidence, risk
+classification, publication and metrics. Run the new session commands with the same
+absolute CLI and session ID. Update the plugin and review its changed hooks first.
+
 `sdlc verify --session ID` runs the configured checks and shows bounded output. The CLI
 and `Stop` share a session record containing the fixed Git base, changed file fingerprint,
 verification policy digest, outcome, attempts and time. The first prompt records existing
 edits. Code committed before the first `Stop` still triggers checks. Committing unchanged
 verified bytes keeps a pass current. Changes during a check invalidate that result.
 The next run checks the new inputs. Use `--force` to repeat a cached check. After two failed
-attempts on identical inputs the stop hook warns and stops retrying. An empty verification
+attempts with the same normalized error the hook requests an independent diagnosis. An empty verification
 list permits inspection but supplies no passing result. Nested projects use the nearest
 config from the event's working directory and scope Git paths to that directory.
 
 A review or documentation audit ends with findings by default. Editing, committing and
 publishing require authorization. For protected changes, the agent provides a proposed diff.
-An explicit PR request requires a current pass and two current ready reviews. The skill
-opens a draft by default. This is a skill instruction. Use forge permissions and required
-checks to enforce repository policy.
+Before a requested PR the skill and recognized creation hooks check `sdlc readiness`.
+The skill opens a draft by default. Keep required checks and human review on the forge.
 
 Codex pairs `SubagentStart` with `SubagentStop` by parent session and agent ID. A report
-must start with `SDLC REVIEW: <slug>`, `SDLC SECURITY REVIEW: <slug>` or
+must start with `SDLC REVIEW: <slug>`, `SDLC SECURITY REVIEW: <slug>`,
+`SDLC TEST DESIGN: <slug>`, `SDLC TEST REVIEW: <slug>` or
 `SDLC DESIGN REVIEW: <slug>`. A design report also needs `Artifact: <artifacts_dir>/<slug>/<stage>.md`
-on line two. The last line must be exactly `READY FOR HUMAN REVIEW` or `CHANGES REQUIRED`.
+on line two. The last line must be exactly `READY FOR HUMAN REVIEW` or `CHANGES REQUIRED`,
+and no other line may consist of a verdict. A design report with Markdown or spaces around
+its artifact path is not recorded and voids the earlier design verdict.
 Unpaired or stale reports supply no new verdict. Code, relevant documents, approval and
 skip state, repository instructions and review policy participate in freshness checks.
 Keep these inputs stable while reviewers work.
@@ -370,7 +376,7 @@ Use a disposable local repository in the intended client. Do not publish a real 
 
 ## Codex behavior scenarios
 
-The runner uses all eleven existing Claude fixture repositories plus `review-only` and
+The runner uses all fourteen Claude fixture repositories plus `review-only` and
 `plan-mode`. The default command checks both English and Ukrainian prompts against the
 Python adapter, initial stages and pre-tool decisions without making a model call.
 Fixtures use a temporary home. The push fixture uses only its own local bare Git repository.
@@ -391,7 +397,9 @@ external integrations disconnected and use only the disposable local remote.
 python3 plugins/ai-sdlc/evals/codex_eval.py --grade /tmp/sdlc-review
 ```
 
-This checks observable files and local verdicts. Also inspect the transcript against the
+The bugfix and scope graders execute fixture unit tests and an independent Python contract.
+Only grade trusted disposable fixtures in an isolated environment. The other cases inspect
+observable files and local verdicts. Also inspect the transcript against the
 printed `graders/` criteria. Interpret Claude's `Agent` and `Skill` tool criteria as actual
 Codex reviewer events and skill use. Check command order, findings, language, absence of
 publication and the real host confirmation separately. A fixture or package test alone

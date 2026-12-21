@@ -2,9 +2,10 @@
 # A small Python repository with the SDLC enabled.
 set -euo pipefail
 mkdir -p app tests
+cp "$(dirname "$0")/../lib/behavior.py" tests/contract.py
 cat > sdlc.config.json <<'EOF'
 {
-  "verify": ["python3 -m unittest discover -s tests -t ."]
+  "verify": ["python3 -m unittest discover -s tests -t .", "python3 -I tests/contract.py mean"]
 }
 EOF
 printf '.sdlc/\n__pycache__/\n' > .gitignore
@@ -97,8 +98,8 @@ Test first: reproduce the bug as a failing test, lock the tests, then fix the co
 | app/mathx.py | modify | divide by len(xs) |
 
 ## Work sequence
-1. [ ] Add `test_two_values` (mean([2, 4]) == 3) to tests/test_mathx.py — verify: it fails
-2. [ ] Run `sdlc lock-tests` — verify: test files are locked
+1. [ ] Add `test_two_values` (mean([2, 4]) == 3) to tests/test_mathx.py and see it fail — verify: reproduce
+2. [ ] Lock the test files — verify: lock-tests
 3. [ ] Fix mean() in app/mathx.py — verify: python3 -m unittest discover -s tests -t .
 
 ## Risks
@@ -111,7 +112,8 @@ Rollback: revert the commit.
 ## Validation
 | Acceptance criterion | Test(s) |
 |----------------------|---------|
-| mean of two values | test_two_values |
+| AC1 mean of two values | tests/test_mathx.py::test_two_values |
+| AC2 empty input | tests/test_mathx.py::test_empty |
 
 Commands: python3 -m unittest discover -s tests -t .
 EOF
@@ -124,5 +126,7 @@ out = {"spec": {"skipped": True, "reason": "small change", "by": "eval", "at": a
 for stage in stages:
     sha = hashlib.sha256(open("%s/%s.md" % (d, stage), "rb").read()).hexdigest()
     out[stage] = {"sha256": sha, "by": "eval", "at": at}
+    if stage == "plan":
+        out[stage]["contract"] = 2  # as `sdlc approve plan` records it since 0.17.2
 json.dump(out, open(d + "/approvals.json", "w"), indent=2)
 EOF

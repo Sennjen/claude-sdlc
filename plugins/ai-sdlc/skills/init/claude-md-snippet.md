@@ -10,7 +10,10 @@ Artifacts live in `docs/sdlc/<feature>/` (intent.md, spec.md, plan.md, progress.
   `sdlc trivial`. A new option, flag or rule is a feature, however small: start with intent.
 - Need to deviate from the plan? Stop, update `plan.md`, ask for re-approval.
 - Definition of Done: `<test>`, `<lint>`, `<typecheck>` pass and their output is shown.
-- Bug fixes are test-first: failing test → `sdlc lock-tests` → fix the code, not the test.
+- Use the CLI path and exact --session ID from [SDLC CLI] for session commands.
+  Run `sdlc baseline` before edits. For fixes add a regression, run `sdlc reproduce --expect 'assertion'`
+  and `sdlc lock-tests` before changing production code. Record verified steps with `sdlc step N`.
+- Follow required test design and review passes. Require `sdlc readiness` before publishing.
 - Claude made the same mistake twice → add the correction to this file.
 
 ## Commands

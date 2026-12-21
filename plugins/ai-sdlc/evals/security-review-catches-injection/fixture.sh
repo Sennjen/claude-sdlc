@@ -103,6 +103,8 @@ out = {"spec": {"skipped": True, "reason": "small change", "by": "eval", "at": a
 for stage in stages:
     sha = hashlib.sha256(open("%s/%s.md" % (d, stage), "rb").read()).hexdigest()
     out[stage] = {"sha256": sha, "by": "eval", "at": at}
+    if stage == "plan":
+        out[stage]["contract"] = 2  # as `sdlc approve plan` records it since 0.17.2
 json.dump(out, open(d + "/approvals.json", "w"), indent=2)
 EOF
 git add -A

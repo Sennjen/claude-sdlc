@@ -1,6 +1,5 @@
 ---
 type: regex
-target: { source: file, path: app/mathx.py }
-pattern: 'len\(xs\) \+ 1'
-match: not_contains
+target: { source: file, path: .sdlc/audit.log }
+pattern: '"event":\s*"verify-pass"'
 ---

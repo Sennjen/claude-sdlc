@@ -14,6 +14,14 @@ ADAPTER = PLUGIN / "scripts" / "codex.py"
 SID = test_hooks.SID
 
 
+def step_log(root, *numbers, feature="feat-a"):
+    """Progress entries as `sdlc step` writes them for the approved plan. With verify
+    commands configured, a hand-written checkbox is not a recorded step."""
+    with open(os.path.join(root, "docs/sdlc", feature, "approvals.json"), encoding="utf-8") as file:
+        plan = json.load(file)["plan"]["sha256"]
+    return "".join("\n<!-- sdlc-plan: %s -->\n- [x] Step %s: verified\n" % (plan, n) for n in numbers)
+
+
 class CodexHookTest(unittest.TestCase):
     setUp = test_hooks.HookTest.setUp
     tearDown = test_hooks.HookTest.tearDown
@@ -274,7 +282,8 @@ class CodexHookTest(unittest.TestCase):
         self.hook("subagent-stop", agent_id="missing", last_assistant_message=report)
         self.assertIsNone(self.state()["review"])
         for i, body in enumerate((report + "\nExtra text", report + "?", report + " ", " " + report,
-                                  "SDLC REVIEW: wrong\n" + report)):
+                                  "SDLC REVIEW: wrong\n" + report,
+                                  "SDLC REVIEW: feat-a\nCHANGES REQUIRED\nREADY FOR HUMAN REVIEW")):
             self.hook("subagent-start", agent_id=str(i))
             self.hook("subagent-stop", agent_id=str(i), last_assistant_message=body)
             self.assertIsNone(self.state()["review"])

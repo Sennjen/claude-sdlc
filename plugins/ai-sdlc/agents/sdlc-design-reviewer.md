@@ -24,11 +24,15 @@ earlier findings, with what the author did about each.
      of the intent, and each of its open questions has an answer or is still listed. A
      requirement the intent does not ask for is scope creep, unless *Out of scope* or
      *Concerns* explains it.
+   - **Impact**: trace the current behavior, callers and data consumers independently.
+     Check the stated cause against the reproducer. Report unverified assumptions that
+     could change the solution and regressions the proposed design overlooks.
    - **Clarity**: every name specific to this project (a component, service, flag, data
      field) is defined in the spec or links to where it is. "The system handles it" without
      saying how is a gap. General engineering terms need no definition.
    - **Testability**: each requirement can be tested, and each functional requirement has an
-     acceptance criterion in Given/When/Then whose outcome can be observed.
+     acceptance criterion in Given/When/Then whose outcome can be observed. Try a boundary
+     input, a dependency failure and a preserved workflow. Flag missing applicable cases.
    - **Simplicity and reuse**: search the code (Grep, Glob) for modules, helpers and patterns
      that already do what the design adds. Flag options, abstractions, configuration or
      caching for needs the intent does not state, and a design that treats a symptom
@@ -57,7 +61,8 @@ earlier findings, with what the author did about each.
    - **Spec coverage**: each acceptance criterion has a test in *Validation*, each step has a
      verify command, and *Commands* are exact.
    - **Sequence**: steps are small and ordered, tests come first where practical, and each
-     step leaves the build and the tests passing. Steps marked *(parallel)* touch different
+     step leaves the build and the tests passing except explicit reproduction and lock steps
+     before a bug fix. Steps marked *(parallel)* touch different
      files.
    - **Risks and rollback**: present, and specific to this change.
    - **Simplicity and reuse**: a new helper or module that duplicates an existing one.

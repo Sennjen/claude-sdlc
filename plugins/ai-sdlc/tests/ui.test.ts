@@ -39,6 +39,7 @@ const DRAFT: On1 = {
 }
 const BUILD: On1 = {
   ...DRAFT,
+  readiness: { ready: true, issues: [], checks: {} },
   stage: 'build',
   stage_state: null,
   code_gate: 'open',
@@ -365,6 +366,18 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await band.find({ text: /^Previous change$/ })).toBeDefined()
   })
 
+  test(`${surface}: the details name a pass that ran fewer checks`, async ($, on) => {
+    const fake = fakeSdlc(on, { ...VERIFIED, readiness: { ready: true, status: 'unverified', issues: [], checks: {} } })
+    const { band } = await details($, surface)
+    expect(await band.find({ text: /^Unverified · sdlc readiness$/ })).toBeDefined()
+    fake.state = { ...fake.state, readiness: { ready: true, status: 'legacy', issues: [], checks: {} } }
+    await fake.clock.advance(10_000)
+    expect(await band.find({ text: /^Legacy checks · sdlc readiness$/ })).toBeDefined()
+    fake.state = { ...fake.state, readiness: { ready: false, status: 'blocked', issues: ['Outside plan'], checks: {} } }
+    await fake.clock.advance(10_000)
+    expect(await band.find({ text: /^Blocked \(1\) · sdlc readiness$/ })).toBeDefined()
+  })
+
   test(`${surface}: actions in build after verify: review, show changes, close feature`, async ($, on) => {
     const fake = fakeSdlc(on, VERIFIED)
     const { band, actionKeys } = await details($, surface)
@@ -479,6 +492,27 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await band.find({ text: /Build · review passed/ })).toBeDefined()
     await band.press({ key: 'pr' })
     expect(fake.ran).toEqual(['ai-sdlc:review', 'ai-sdlc:review pr'])
+
+    // A pass that ran fewer checks is named. The bar never prints it as Ready.
+    fake.state = { ...fake.state, readiness: { ready: true, status: 'unverified', issues: [], checks: {} } }
+    await fake.clock.advance(10_000)
+    expect(await band.find({ text: /^unverified$/ })).toBeDefined()
+    expect(await band.find({ key: 'pr' })).toBeDefined()
+    fake.state = { ...fake.state, readiness: { ready: true, status: 'legacy', issues: [], checks: {} } }
+    await fake.clock.advance(10_000)
+    expect(await band.find({ text: /^legacy checks$/ })).toBeDefined()
+    fake.state = { ...fake.state, readiness: { ready: true, status: 'ready', issues: [], checks: {} } }
+    await fake.clock.advance(10_000)
+    expect(await band.find({ text: /^legacy checks$/ })).toBeUndefined()
+
+    // A changed scope, new risk requirement or missing evidence must hide publication.
+    fake.state = { ...fake.state, readiness: { ready: false, issues: ['Outside plan'], checks: {} } }
+    await fake.clock.advance(10_000)
+    expect(await band.find({ key: 'pr' })).toBeUndefined()
+    fake.state = { ...fake.state, test_review_required: true }
+    await fake.clock.advance(10_000)
+    expect((await band.find({ key: 'build' }))?.props.label).toBe('Review test design')
+    fake.state = { ...fake.state, test_review_required: false }
 
     // Once the PR exists, the band offers Close feature.
     fake.state = { ...fake.state, pr: { url: 'https://github.com/o/r/pull/12', at: '2026-10-06T11:05:00+02:00' } }

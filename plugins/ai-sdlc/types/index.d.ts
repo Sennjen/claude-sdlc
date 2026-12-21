@@ -46,12 +46,25 @@ export type SdlcState =
       features: FeatureInfo[]
       tests_locked: boolean
       fasttrack: { by: string; at: string; reason: string } | null
-      verify: { commands: string[]; last: VerifyRun | null; current?: boolean }
+      verify: { commands: string[]; last: VerifyRun | null; current?: boolean; diagnosis_required?: boolean }
       /** `design_review` in sdlc.config.json: whether the bar offers the design review. */
-      design_review: 'advisory' | 'off'
+      design_review: 'advisory' | 'off' | 'required'
       /** sdlc-design-reviewer's last verdict on the spec or plan that waits for approval;
        *  `current` while the artifact, upstream requirements and policy match. */
       design: ReviewInfo | null
+      progress?: { done: number; total: number }
+      readiness?: {
+        ready: boolean
+        /** How the decision was reached. `ready` is false only for `blocked`. */
+        status?: 'ready' | 'blocked' | 'unverified' | 'legacy' | 'not_applicable'
+        issues: string[]
+        checks: Record<string, boolean>
+        notes?: string[]
+      }
+      risk?: 'low' | 'normal' | 'high' | null
+      test_review_required?: boolean
+      test_design?: ReviewInfo | null
+      test_review?: ReviewInfo | null
       review: ReviewInfo | null
       security: ReviewInfo | null
       pr: PrInfo | null

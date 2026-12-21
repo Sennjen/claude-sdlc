@@ -10,6 +10,8 @@ links: []
 
 ## Problem
 <!-- Who is affected, what hurts today, evidence (tickets, metrics, quotes). -->
+<!-- For a defect include exact input, observed and expected output, and a minimal reproducer.
+     Separate confirmed observations from the suspected cause. -->
 
 ## Proposed outcome
 <!-- Observable result or metric that tells us the problem is solved. Not the design. -->

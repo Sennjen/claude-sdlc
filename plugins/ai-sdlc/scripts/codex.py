@@ -131,6 +131,8 @@ def pre_tool(data, p):
         pre_patch(data, p)
     elif tool == "Bash":
         sdlc.hook_pre_bash(data, p)
+    elif sdlc.PR_TOOL.search(tool or ""):
+        sdlc.pre_publish(data, p)
     elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         sdlc.hook_pre_edit(data, p)
 
@@ -157,13 +159,14 @@ def post_tool(data, p):
 # reviewer's procedure to a fresh read-only subagent with one of these feature markers, regardless of
 # its profile name.
 REVIEW_MARKERS = (("SDLC REVIEW: ", "sdlc-reviewer"),
+                  ("SDLC TEST DESIGN: ", "sdlc-test-reviewer"),
+                  ("SDLC TEST REVIEW: ", "sdlc-test-reviewer"),
                   ("SDLC SECURITY REVIEW: ", "sdlc-security-reviewer"),
                   ("SDLC DESIGN REVIEW: ", "sdlc-design-reviewer"))
 
 
 def review_path(data, p):
-    key = sdlc.digest_json([data["session_id"], data["agent_id"]])
-    return os.path.join(p.state, "reviewers", key + ".json")
+    return sdlc.reviewer_path(p, data["session_id"], data["agent_id"])
 
 
 def subagent_start(data, p):
@@ -171,18 +174,11 @@ def subagent_start(data, p):
     slug = p.active(data.get("session_id"))
     if not slug or not data.get("agent_id") or not data.get("session_id"):
         return
-    stage, state = p.current_stage(slug)
-    if stage != "build" and (stage not in sdlc.DESIGN_STAGES or state not in ("stale", "draft")):
-        return
-    saved = {"slug": slug, "stage": stage, "inputs": sdlc.review_inputs(p, slug, stage)}
-    if stage == "build":
-        # Snapshot HEAD plus local edits without rehashing a large committed branch.
-        rc, head = sdlc.git(p.root, "rev-parse", "--verify", "HEAD")
-        base = head.decode().strip() if rc == 0 else "EMPTY"
-        saved.update(base=base, change=sdlc.fingerprint(p, base))
-    else:
-        saved["sha256"] = sdlc.sha256_file(os.path.join(p.fdir(slug), stage + ".md"))
-    sdlc.write_json(review_path(data, p), saved)
+    # Snapshot HEAD plus local edits without rehashing a large committed branch.
+    rc, head = sdlc.git(p.root, "rev-parse", "--verify", "HEAD")
+    saved = sdlc.reviewer_snapshot(p, slug, head.decode().strip() if rc == 0 else "EMPTY")
+    if saved:
+        sdlc.save_reviewer(p, data["session_id"], data["agent_id"], saved)
 
 
 def subagent_stop(data, p):
@@ -200,25 +196,32 @@ def subagent_stop(data, p):
     if not saved or saved["slug"] != slug:
         return
     lines = text.rstrip("\r\n").splitlines()
-    if not slug or not lines or not sdlc.VERDICT.fullmatch(lines[-1]):
+    if not slug or not lines:
         return
-    for marker, agent in REVIEW_MARKERS:
-        if lines[0] == marker + slug:
-            stage, _ = p.current_stage(slug)
-            if agent == "sdlc-design-reviewer":
-                expected = "Artifact: %s/%s/%s.md" % (p.art_rel, slug, stage)
-                if stage not in sdlc.DESIGN_STAGES or lines[1] != expected:
-                    return
-                if any(line.startswith("Artifact:") and line != expected for line in lines):
-                    return
-            elif stage != "build":
-                return
-            if (saved["stage"] != stage or saved["inputs"] != sdlc.review_inputs(p, slug, stage)
-                    or (stage == "build" and saved["change"] != sdlc.fingerprint(p, saved["base"]))):
-                p.audit("review-stale", feature=slug, session=sid, kind=agent)
-                return
-            sdlc.record_review(p, dict(data, agent_type=agent), text, saved)
+    agent = next((agent for marker, agent in REVIEW_MARKERS if lines[0] == marker + slug), None)
+    if not agent:
+        return
+    design = agent == "sdlc-design-reviewer"
+    stage = sdlc.design_target(p, slug) if design else p.current_stage(slug)[0]
+    if design:
+        expected = "Artifact: %s/%s/%s.md" % (p.art_rel, slug, stage)
+        # A report that names only another artifact says nothing about this one.
+        if not stage or sdlc.other_artifact(lines, stage, expected.split(": ", 1)[1]):
             return
+    elif stage != "build":
+        return
+    # First the state the reviewer read, then its verdict.
+    saved = sdlc.reviewer_view(p, slug, saved, design)
+    if not saved:
+        p.audit("review-stale", feature=slug, session=sid, kind=agent)
+        return
+    named = [line for line in lines if sdlc.ARTIFACT_LINE.fullmatch(line)]
+    if design and sdlc.VERDICT.fullmatch(lines[-1]) and (len(lines) < 2 or lines[1] != expected
+                                                         or any(line != expected for line in named)):
+        # The verdict is exact, but the report does not name the text it read in the exact form.
+        sdlc.reject_review(p, slug, agent, lines, "artifact")
+        return
+    sdlc.record_review(p, dict(data, agent_type=agent), text, saved)
 
 
 def prompt(data, p):

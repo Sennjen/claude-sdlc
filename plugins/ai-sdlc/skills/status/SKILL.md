@@ -11,6 +11,12 @@ If the hook context is missing, report that enforcement is unconfirmed. Resolve
 Omit `--session` in that case. Never invent IDs, tokens or approval commands.
 Add `--language uk` or `--language ru` for Ukrainian or Russian labels. The default is English.
 
+For a question about publication blockers, read `readiness --json --session ID` with the
+same CLI. Report its `status`, failed checks, notes, the risk level, missing criterion IDs
+and the next action. `unverified`, `legacy` and `not_applicable` pass with fewer checks:
+say which, never call them a full pass. A blocked report exits 1. This inspection runs no project checks. If state reports
+`verify.diagnosis_required`, explain that an independent diagnosis is due before another fix.
+
 If the selected feature is in another Git worktree, identify the preview source and
 keep the current checkout's permissions separate. Direct the user to the worktree
 containing the documents for edits or approvals. For multiple matches, ask which

@@ -16,6 +16,10 @@ import sdlc
 # Keep transport prompts in English and localize only visible interface text.
 LABELS = {
     "uk": {
+        "Risk": "Ризик", "low": "низький", "normal": "звичайний", "high": "високий",
+        "Test design": "Сценарії тестів", "Test review": "Рев’ю тестів",
+        "PR readiness": "Готовність до PR", "blocked": "заблоковано",
+        "unverified": "без перевірки", "legacy": "попередні правила",
         "Read-only preview from another worktree": "Лише перегляд з іншої робочої копії",
         "Feature found in multiple worktrees. Open the intended checkout.":
             "Задача є в кількох робочих копіях. Відкрийте потрібну копію.",
@@ -53,6 +57,10 @@ LABELS = {
             "Запит не підтверджено. Повторіть або введіть цю команду в чаті:",
     },
     "ru": {
+        "Risk": "Риск", "low": "низкий", "normal": "обычный", "high": "высокий",
+        "Test design": "Сценарии тестов", "Test review": "Ревью тестов",
+        "PR readiness": "Готовность к PR", "blocked": "заблокировано",
+        "unverified": "без проверки", "legacy": "прежние правила",
         "Read-only preview from another worktree": "Только просмотр из другой рабочей копии",
         "Feature found in multiple worktrees. Open the intended checkout.":
             "Задача есть в нескольких рабочих копиях. Откройте нужную копию.",
@@ -122,22 +130,6 @@ def preview_context(p, sid):
             "\nDo not create a duplicate, switch checkouts or apply another checkout's approvals here.")
 
 
-def progress(p, slug):
-    if not slug:
-        return {"done": 0, "total": 0}
-    def read(name):
-        try:
-            with open(os.path.join(p.fdir(slug), name), encoding="utf-8") as source:
-                return source.read()
-        except OSError:
-            return ""
-    section = next((part for part in re.split(r"^##\s+", read("plan.md"), flags=re.M)
-                    if part.startswith("Work sequence")), "")
-    steps = set(re.findall(r"^\s*(\d+)\.\s+\[[ xX]\]", section, re.M))
-    done = set(re.findall(r"^\s*-\s*\[[xX]\]\s*Step\s+(\d+)\b", read("progress.md"), re.M | re.I))
-    return {"done": len(steps & done), "total": len(steps)}
-
-
 def view(p, sid):
     """Bind a card to its repository, session, artifacts, code, and test-lock instance."""
     snapshot = sdlc.Snapshot(p)
@@ -145,7 +137,6 @@ def view(p, sid):
     state["preview"] = codex_worktree.preview(p, state["active"])
     if state["preview"]:
         return state, None  # No action token for a cross-checkout preview.
-    state["progress"] = progress(p, state["active"])
     sess = p.session(sid) if sid else {}
     base = sess.get("baseline_base") or snapshot.base()
     change = snapshot.change(base)
@@ -189,6 +180,13 @@ def design_shown(state):
             and (state["design_review"] != "off" or state["design"] is not None))
 
 
+def publication(state):
+    """The readiness status as every interface prints it. Only `ready` is a full pass:
+    `unverified` and `legacy` allow publication with fewer checks, and must say so."""
+    report = state.get("readiness") or {}
+    return report.get("status") or ("ready" if report.get("ready") else "blocked")
+
+
 def actions(state, token, sid):
     """Offer only actions valid for this snapshot. No command here executes an action."""
     result = []
@@ -218,15 +216,17 @@ def actions(state, token, sid):
             add("write-" + stage, "Write " + stage, skill=stage)
     elif state["pr"]:
         add("close-feature", "Close feature", command="sdlc done")
-    elif (state["progress"]["total"] > state["progress"]["done"]
+    elif ((state["test_review_required"] and review_text(state["test_design"]) != "ready")
+          or state["progress"]["total"] > state["progress"]["done"]
           or (not state["code_changed"] and state["verify"]["last"] is None)):
         add("build", "Continue building", skill="build")
+    elif state.get("readiness", {}).get("ready"):
+        # Readiness already covers verification, when there are commands to run.
+        add("create-pr", "Create PR", skill="review pr")
     elif not state["verify"]["commands"]:
         add("review", "Review changes", skill="review")
     elif not state["verify"]["current"]:
         add("verify", "Run verification", skill="verify")
-    elif all(review_text(state[kind]) == "ready" for kind in ("review", "security")):
-        add("create-pr", "Create PR", skill="review pr")
     else:
         add("review", "Review changes", skill="review")
     if stage == "build" and not any(a["id"] == "verify" for a in result):
@@ -268,6 +268,13 @@ def render(p, sid=None):
     lines.append("Code gate: %s · Tests: %s · Verify: %s · Review: %s · Security: %s" %
                  (state["code_gate"], "locked" if state["tests_locked"] else "unlocked",
                   verification, review_text(state["review"]), review_text(state["security"])))
+    if state.get("test_review_required"):
+        lines.append("Test design: %s · Test review: %s" %
+                     (review_text(state["test_design"]), review_text(state["test_review"])))
+    if state.get("readiness"):
+        lines.append("Risk: " + state["risk"])
+        status = publication(state)
+        lines.append("PR readiness: " + (status if status == "ready" else status + " (sdlc readiness)"))
     if design_shown(state):
         lines.append("Design review: %s" % review_text(state["design"]))
     if state["progress"]["total"]:
@@ -341,6 +348,12 @@ def render_html(p, sid=None, language="en"):
                    ("Tests", label("locked" if state["tests_locked"] else "unlocked")),
                    ("Verification", verification), ("Review", label(review_text(state["review"]))),
                    ("Security", label(review_text(state["security"])))]
+        if state.get("test_review_required"):
+            details.extend([("Test design", label(review_text(state["test_design"]))),
+                            ("Test review", label(review_text(state["test_review"])))])
+        if state.get("readiness"):
+            details.append(("Risk", label(state["risk"])))
+            details.append(("PR readiness", label(publication(state))))
         if design_shown(state):
             details.insert(0, ("Design review", label(review_text(state["design"]))))
         content.append('<dl class="sdlc-details">%s</dl>' % "".join(
@@ -404,6 +417,12 @@ def render_text(p, sid, language):
                        ("Verification", check), ("Review", review_text(state["review"])),
                        ("Security", review_text(state["security"]))):
         lines.append("%s · %s" % (label(key), label(value)))
+    if state.get("readiness"):
+        lines.append(label("Risk") + " · " + label(state["risk"]))
+        lines.append(label("PR readiness") + " · " + label(publication(state)))
+    if state.get("test_review_required"):
+        lines.append(label("Test design") + " · " + label(review_text(state["test_design"])))
+        lines.append(label("Test review") + " · " + label(review_text(state["test_review"])))
     if design_shown(state):
         lines.append(label("Design review") + " · " + label(review_text(state["design"])))
     if state["fasttrack"]:

@@ -11,6 +11,11 @@ enforced by enabled, trusted lifecycle hooks. They block covered code edits unti
 approve a plan or explicitly select the trivial-change path. A failed verification sends
 the agent back to the task. Repeated failures stop at the retry limit and remain visible.
 
+See [quality checks and migration](docs/quality.md) for risk levels, baseline and regression
+evidence, independent test reviews, per-step verification, PR readiness, CI and metrics.
+Both clients use the same policy. Version 0.17.2 changes the hooks and the format of
+step evidence. Review the hooks after upgrading and update unfinished plans.
+
 ## Quick start: Claude Code
 
 ```bash
@@ -64,7 +69,7 @@ This is an independent project, not made or endorsed by Anthropic or OpenAI.
 |-------|-------|------|
 | Hooks | `hooks/hooks.json` (Claude), `hooks/codex.json` and `scripts/codex.py` (Codex), shared `scripts/sdlc.py` | Deterministic gates when hooks are enabled and trusted |
 | Skills | `plugins/ai-sdlc/skills/*` | Per-stage playbooks and templates, loaded on demand |
-| Agents | `plugins/ai-sdlc/agents/sdlc-design-reviewer.md`, `plugins/ai-sdlc/agents/sdlc-reviewer.md`, `plugins/ai-sdlc/agents/sdlc-security-reviewer.md` | Independent read-only reviewers: of the spec and plan before approval, and of the code and its security for stage 5 |
+| Agents | `plugins/ai-sdlc/agents/` | Independent design, code, security and test reviewers plus a read-only diagnostician |
 | UI | `hooks/ui.tsx` (Claude), `scripts/codex_ui.py`, `scripts/codex_widget.py` and `scripts/codex_panel.py` (Codex) | Claude has a band above the prompt. Codex supports a compact reply widget, a card with guarded buttons and an optional live panel |
 | Repository instructions | `AGENTS.md` (Codex), `CLAUDE.md` (Claude), added by init | Short always-on rules for the repository |
 | `sdlc.config.json` | repo root | Opt-in switch plus verify commands. Without it the plugin does nothing |
@@ -82,14 +87,15 @@ verification rules through `apply_patch` and Bash hooks, with the differences do
 | Stage order | `PreToolUse` Edit/Write | `spec.md` needs an approved intent. `plan.md` needs an approved (or skipped) spec |
 | Code gate | `PreToolUse` Edit/Write/Bash | Code changes need an approved intent, spec and plan whose hashes still match. Editing an approved artifact reopens its approval |
 | Self-approval | `PreToolUse` | The agent cannot write `approvals.json` or `.sdlc/`, call the hook script directly, or send user commands (`sdlc approve ...`) through a nested `claude` session. Reading them (`cat`, `grep`, `jq`, `git log`) is allowed |
-| Test lock | `PreToolUse` | After `sdlc lock-tests` (bug-fix flow) test files are read-only until the user unlocks them |
+| Test lock | `PreToolUse` | A bugfix or incident requires a baseline, observed reproduction and unchanged locked tests before production edits |
 | Protected files | `PreToolUse` | Files that steer the agent need user confirmation (`ask`): `CLAUDE.md` and `CLAUDE.local.md` in any directory, `.claude/` settings, hooks, agents, skills, commands, rules and output styles, `.mcp.json`, `REVIEW.md`, `sdlc.config.json` |
 | Deploy gate | `PreToolUse` Bash | `gh pr merge`, publish and deploy commands need user confirmation (`ask`). So does a `git push` to a protected branch (`protected_branches`: `main`, `master`, `release/*`), with force, delete, tags or mirror, or one the hook cannot read. A push that only updates other branches passes: the PR and branch protection guard the rest |
-| Plan drift | `PreToolUse` Edit/Write | In build, an edit to a code or test file that `plan.md` does not list under *Files affected* gets a note, once per file and session: add the file to the plan and re-approve, or undo the edit. It does not block |
-| Definition of Done | `Stop` | If code changed in the session, the `verify` commands run; a failure sends the agent back (max 2 retries per state) |
+| Plan drift | `PreToolUse` Edit/Write | In build, an edit to a code or test file that `plan.md` does not list under *Files affected* gets a note, once per file and session: add the file to the plan and re-approve, or undo the edit. Unresolved drift blocks publication |
+| Definition of Done | `Stop` | If code changed in the session, the `verify` commands run; a failure sends the agent back (independent diagnosis after two matching failures across revisions) |
 | Plan mode | `PostToolUse` ExitPlanMode | A plan accepted in plan mode is not the SDLC approval: the agent is told to write it to `plan.md` and ask for `sdlc approve plan` |
-| Design review | `SubagentStop` | Records the `sdlc-design-reviewer` verdict with the sha256 of the `spec.md` or `plan.md` it read, for the SDLC bar and the status line. Gates nothing: you can approve an unreviewed or failed document |
-| Review and PR | `SubagentStop`, `PostToolUse` | Records the `sdlc-reviewer` and `sdlc-security-reviewer` verdicts with the code they read, and the URL from `gh pr create`, `glab mr create` or a forge MCP tool, for the SDLC bar. Gates nothing |
+| Design review | `SubagentStart`, `SubagentStop` | Records the `sdlc-design-reviewer` verdict with the sha256 of the `spec.md` or `plan.md` it read, for the SDLC bar and the status line. A high-risk plan needs a current ready verdict |
+| Test review | `SubagentStart`, `SubagentStop`, `PreToolUse` | High-risk and opted-in plans require independent test design before production edits and counterexample review before publication |
+| Review and PR | `SubagentStart`, `SubagentStop`, `PreToolUse`, `PostToolUse` | Check `sdlc readiness` before recognized PR creation calls. Record the resulting PR URL |
 
 ## Design review
 
@@ -104,8 +110,8 @@ names exist, and that every acceptance criterion has a test. Claude fixes the Bl
 findings, runs the review once more, and reports what is still open when it asks for your
 approval.
 
-The review is advice, not a gate: `sdlc approve spec` works without it. Set
-`"design_review": "off"` in `sdlc.config.json` to skip it; the default is `"advisory"`. The idea
+Spec review is advisory. High-risk plans always require a passing plan review. Set
+`"design_review": "off"` in `sdlc.config.json` to skip optional passes. The default is `"advisory"`. The idea
 comes from the Goldfish review of Google's
 [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model).
 
@@ -119,6 +125,9 @@ project. Skipping a pending spec requires a reason and clears any prior plan app
 ```
 sdlc approve intent|spec|plan   approve the current artifact
 sdlc skip spec <reason>         small change: go from intent straight to plan
+sdlc require spec               reopen a skipped spec and clear any plan approval
+sdlc outcome <slug> success|false-ready|escaped [total-cost-usd]
+sdlc outcome <slug> ci-pass|ci-fail    report the first CI run
 sdlc trivial [reason]           fast-track for this session: no new behaviour (typo, copy, config value)
 sdlc trivial off                end fast-track
 sdlc unlock tests               allow test edits again
@@ -144,7 +153,7 @@ moves it on:
 | The artifact is a draft or changed | `Approve <stage>` / `Re-approve <stage>`, one click |
 | Build | `Start building` / `Continue building` (runs `/ai-sdlc:build`), with `n/N steps` |
 | Every plan step is done, no current reviews | `Review` (runs `/ai-sdlc:review`); `Review again` after `CHANGES REQUIRED` from either reviewer |
-| Both reviews of the current code passed | `Create PR` (runs `/ai-sdlc:review pr`) |
+| All publication checks passed | `Create PR` (runs `/ai-sdlc:review pr`) |
 | The PR exists | `Close feature` (`sdlc done`) |
 | Claude asked to unlock the tests | `Unlock tests` (`sdlc unlock tests`) |
 
@@ -157,8 +166,10 @@ from the current state (the stages whose file exists, with their state, or the f
 make active). It only fills in the text; the command still runs when you send it.
 
 The build counts the numbered steps under `## Work sequence` in `plan.md` and the
-`- [x] Step N: ...` lines in `progress.md`. A plan without numbered steps counts as done when
-verify passes. A review counts while the code it read is unchanged: the `SubagentStop` hook
+`- [x] Step N: ...` lines in `progress.md`. Publication requires numbered steps, a versioned progress log and local evidence
+from `sdlc step N`. With verify commands a hand-written checkbox is not counted. A review counts while the code it read is unchanged: the `SubagentStart` hook
+records what the reviewer can read, and the `SubagentStop` hook, or in auto mode the
+`PostToolUse` hook on `SubagentHandback`,
 keeps the verdict line (`READY FOR HUMAN REVIEW` or `CHANGES REQUIRED`) of `sdlc-reviewer` and
 of `sdlc-security-reviewer`, each with a hash of the code as it differs from a fixed base
 commit: where the feature branch left the default branch, or the current commit when no
@@ -222,7 +233,8 @@ it did not load; the gates keep working because they are command hooks. In `clau
 draws nothing, so there is no band.
 
 Use the plugin's `bin/sdlc` for `status`, `state`, `features`, `new <slug> [type]`, `chat`,
-`panel`, `verify`, `doctor`, `template-diff` and `lock-tests`. In Codex, follow `[SDLC CLI]` and pass
+`panel`, `baseline`, `reproduce`, `lock-tests`, `step`, `verify`, `readiness`, `metrics`, `doctor` and
+`template-diff`. In both clients follow `[SDLC CLI]` and pass
 `--session ID` for session-specific commands. The JSON from `state` includes verification
 freshness. `verify --session ID` and `Stop` reuse the same passing result for unchanged
 files and checks. Add `--force` to repeat it. The initial prompt records existing changes
@@ -231,7 +243,7 @@ Malformed project configuration reports an error and blocks changes pending repa
 
 Reviews and documentation audits report findings by default. A request to review grants
 no permission to edit, commit, push or publish. Ask explicitly to publish a draft PR.
-The review skill checks current verification and both independent verdicts first.
+The review skill and supported publication hooks check readiness first.
 
 ## Install (Claude Code)
 
@@ -361,9 +373,11 @@ docs/sdlc/_ui/    optional Codex status fragments (gitignored)
 - The plan-drift note reads paths, directories and globs from the first column of the
   *Files affected* table (or a list in that section). A plan that names files another way gets
   no note.
-- Claude Code records review inputs at completion. Keep the inputs unchanged while its
-  reviewer runs. Codex also checks a snapshot taken at `SubagentStart` and ignores
-  unmatched or outdated reports.
+- Both clients take a snapshot at `SubagentStart` and ignore a report when the code or the
+  documents changed while its reviewer ran. Run the review again in that case. Claude Code
+  judges a report from `SubagentStop` and from `SubagentHandback` the same way. A Claude Code
+  report without a recorded start counts for the state at its completion: this happens
+  when the reviewer started before the plugin update or before the new hook was trusted.
 - The Stop gate runs the verify commands itself, so keep them fast.
 - On Claude Code 2.1.291 a hook's `ask` holds in `bypassPermissions` mode too:
   `claude -p --dangerously-skip-permissions` denies the gated call, so an interactive session
@@ -377,7 +391,7 @@ cd plugins/ai-sdlc && python3 -m unittest discover -s tests -v
 ```
 
 The Python suite includes Codex hook fixtures, multi-file patch checks, and shared-core
-regressions. Run `python3 plugins/ai-sdlc/evals/codex_eval.py` for the thirteen offline
+regressions. Run `python3 plugins/ai-sdlc/evals/codex_eval.py` for the sixteen offline
 Codex fixture checks. See [the guide](docs/codex.md#verification) for the real loader,
 browser tests, bilingual model evaluations and interactive release checks.
 
@@ -398,8 +412,9 @@ the handover, a skipped spec gets a plan before code, a bug fix locks the tests 
 work outside the approved plan stays out of the change, a typo asks for `sdlc trivial`, a
 question starts nothing, the review runs the `sdlc-reviewer` and `sdlc-security-reviewer`
 subagents, the security reviewer flags a command injection the branch adds, and a push to
-`main` waits for the user. Each case runs three times with the plugin and three times without
-it, so `Δ` shows what the plugin adds. It makes real model calls (roughly 66 agent runs), so run it
+`main` waits for the user. Three regression cases cover a runtime crash, missing request budgets
+and removal of live data. Each case runs three times with the plugin and three times without
+it, so `Δ` shows what the plugin adds. It makes real model calls (roughly 84 agent runs), so run it
 from a terminal where `claude` is logged in:
 
 ```bash

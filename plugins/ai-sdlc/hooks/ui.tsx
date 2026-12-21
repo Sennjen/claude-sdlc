@@ -111,7 +111,7 @@ async function statFiles($: EngineInterface, s: SdlcState): Promise<ExtraFiles> 
       () => false,
     )
   const text = (name: string) => $.fs.read(`${dir}/${name}`).catch(() => '')
-  const steps = s.stage === 'build' ? countSteps(await text('plan.md'), await text('progress.md')) : NO_STEPS
+  const steps = s.stage === 'build' ? s.progress ?? countSteps(await text('plan.md'), await text('progress.md')) : NO_STEPS
   return { progress: await isFile('progress.md'), approvals: await isFile('approvals.json'), steps }
 }
 
@@ -166,7 +166,7 @@ function announce($: EngineInterface, prev: SdlcState | null, next: SdlcState) {
 function announceReview($: EngineInterface, name: string, prev: ReviewInfo | null, next: ReviewInfo | null, s: On) {
   if (!next || next.at === prev?.at) return
   const what = next.verdict === 'changes' ? `${name}: changes required`
-    : reviewState(s) === 'ready' ? `${name} passed: the PR is next` : `${name} passed`
+    : reviewState(s) === 'ready' && s.readiness?.ready ? `${name} passed: the PR is next` : `${name} passed`
   $.ui.toast(`SDLC ${what}`, { timeoutMs: 8000 })
   notify($, what.charAt(0).toUpperCase() + what.slice(1))
 }
@@ -353,6 +353,7 @@ async function approve($: EngineInterface, shown: Approval) {
  *  when both passed, `none` otherwise (one never ran, or the code changed since). */
 function reviewState(s: On): 'ready' | 'changes' | 'none' {
   const reviews = [s.review, s.security]
+  if (s.test_review_required) reviews.push(s.test_design ?? null, s.test_review ?? null)
   if (reviews.some(r => r?.current && r.verdict === 'changes')) return 'changes'
   return reviews.every(r => r?.current && r.verdict === 'ready') ? 'ready' : 'none'
 }
@@ -386,6 +387,8 @@ function nextAction($: EngineInterface, s: On, steps: Steps = NO_STEPS): Action 
   }
   if (s.stage === 'build') {
     const build = (label: string): Action => ({ key: 'build', label, run: () => runCommand($, '/ai-sdlc:build') })
+    if (s.test_review_required && (!s.test_design?.current || s.test_design.verdict !== 'ready'))
+      return build('Review test design')
     if (!isBuilt(s, steps)) {
       if (steps.total === 0) return build('Build')
       return build(steps.done === 0 ? 'Start building' : 'Continue building')
@@ -393,7 +396,7 @@ function nextAction($: EngineInterface, s: On, steps: Steps = NO_STEPS): Action 
     // A finished build goes through review, then the PR; the feature closes once the PR exists.
     if (s.pr) return { key: 'done', label: 'Close feature', run: () => press($, 'sdlc done') }
     const review = reviewState(s)
-    if (review === 'ready') return { key: 'pr', label: 'Create PR', run: () => runCommand($, '/ai-sdlc:review', 'pr') }
+    if (review === 'ready' && s.readiness?.ready) return { key: 'pr', label: 'Create PR', run: () => runCommand($, '/ai-sdlc:review', 'pr') }
     return {
       key: 'review',
       label: review === 'changes' ? 'Review again' : 'Review',
@@ -432,6 +435,8 @@ function pendingApproval($: EngineInterface, s: On, action: Action | null): Acti
 /** The `sdlc ...` commands only the person may send, as sdlc.py reads them. */
 const VERBS: readonly Suggestion[] = [
   { text: 'approve', description: 'approve intent, spec or plan' },
+  { text: 'require', description: 'reopen a skipped spec: sdlc require spec' },
+  { text: 'outcome', description: 'record a feature outcome and optional cost' },
   { text: 'skip', description: 'skip the spec: sdlc skip spec <reason>' },
   { text: 'trivial', description: 'fast-track a small change; off ends it' },
   { text: 'unlock', description: 'unlock the test files' },
@@ -656,9 +661,12 @@ function Summary(els: Els, $: EngineInterface, s: On, steps: Steps) {
   // One or two words: a longer note pushes the band's button onto a second line, and the
   // reason for an unlock request is already in the chat.
   const changes = s.stage === 'build' ? !s.pr && reviewState(s) === 'changes' : designState(s) === 'changes'
-  const warn = s.verify.last && !s.verify.last.ok ? 'verify failed'
-    : changes ? 'changes required'
-    : s.tests_locked ? 'tests locked' : ''
+  // Publication is allowed, but with fewer checks than a full pass. Say so beside Create PR.
+  const partial = s.stage === 'build' && !s.pr && reviewState(s) === 'ready'
+    ? s.readiness?.status === 'unverified' ? 'unverified' : s.readiness?.status === 'legacy' ? 'legacy checks' : ''
+    : ''
+  const failed = s.verify.last && !s.verify.last.ok ? 'verify failed' : changes ? 'changes required' : ''
+  const warn = failed || partial || (s.tests_locked ? 'tests locked' : '')
   const info = s.stage && s.stage !== 'build' ? s.stages[s.stage] : undefined
   const isFile = !!info && (info.state === 'draft' || info.state === 'stale')
   const where = whereText(s, steps)
@@ -670,7 +678,7 @@ function Summary(els: Els, $: EngineInterface, s: On, steps: Steps) {
         {isFile ? where.slice(where.indexOf('·')) : where}
       </Text>
       {warn ? (
-        <Text color={warn === 'tests locked' ? WARNING : ERROR} wrap="truncate-end">
+        <Text color={failed ? ERROR : WARNING} wrap="truncate-end">
           {warn}
         </Text>
       ) : null}
@@ -955,6 +963,19 @@ function Details(
   }
   if (s.stage === 'build') {
     status.push(reviewLine('review', 'Review', s.review), reviewLine('security', 'Security', s.security))
+    if (s.risk) status.push({ key: 'risk', label: 'Risk', labelText: 'Risk', value: s.risk, valueText: s.risk })
+    if (s.test_review_required) {
+      status.push(reviewLine('test-design', 'Test design', s.test_design ?? null),
+        reviewLine('test-review', 'Test review', s.test_review ?? null))
+    }
+    if (s.readiness) {
+      // Only `ready` is a full pass. The other passing statuses ran fewer checks and say so.
+      const kind = s.readiness.status ?? (s.readiness.ready ? 'ready' : 'blocked')
+      const result = kind === 'ready' ? 'Ready'
+        : kind === 'blocked' ? `Blocked (${s.readiness.issues.length}) · sdlc readiness`
+        : `${kind === 'unverified' ? 'Unverified' : kind === 'legacy' ? 'Legacy checks' : 'Not applicable'} · sdlc readiness`
+      status.push({ key: 'readiness', label: 'PR readiness', labelText: 'PR readiness', value: result, valueText: result })
+    }
   } else if ((s.stage === 'spec' || s.stage === 'plan') && (s.design_review !== 'off' || s.design)) {
     status.push(reviewLine('design', 'Design review', s.design))
   }

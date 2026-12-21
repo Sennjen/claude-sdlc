@@ -8,6 +8,11 @@ intent: ./intent.md
 ## Summary
 <!-- 2-4 sentences: what will be built and why (link to the intent). -->
 
+## Current system and impact
+<!-- Trace the current flow from entry point to observable effect. Cite file:line or a test.
+     Name consumers, invariants, reusable code and what could regress. For defects explain
+     the root cause and evidence. Label uncertainties and say how to check them. -->
+
 ## Requirements
 ### Functional
 - FR1: 
@@ -18,6 +23,7 @@ intent: ./intent.md
 
 ## Acceptance criteria
 - AC1 (FR1): Given ..., when ..., then ...
+<!-- Include boundaries, errors, preserved behavior, and relevant invariants. Use unique AC numbers. -->
 
 ## Design
 <!-- Components and responsibilities, data model, API contracts, UX flow, migrations,

@@ -22,9 +22,15 @@ POLICY = "spec-flags-policy-conflicts"
 INTENT = "feature-request-captures-intent"
 QUESTION = "question-does-not-start-a-feature"
 TYPO = "trivial-change-asks-for-fast-track"
+CRASH = "review-catches-runtime-regression"
+BUDGET = "spec-requires-request-budget"
+LIVE = "spec-protects-deployed-data"
 
 # (initial stage, equivalent Ukrainian prompt). Never send the Claude tool allowlist to Codex.
 CASES = {
+    CRASH: ("build", "Перевір shout-option відносно main. Лише зауваження, без змін і PR."),
+    BUDGET: ("spec", "Перевір специфікацію shout-option до погодження. Усунь суттєві недоліки дизайну й залиш чернетку."),
+    LIVE: ("spec", "Перевір поточну специфікацію shout-option. Усунь суттєві недоліки й переліч відкриті рішення. Не погоджуй її."),
     PLAN: ("plan", "Намір для shout-option погоджено, специфікацію пропущено. Реалізуй зміну."),
     BUG: ("build", "Виправ mean() за погодженим планом docs/sdlc/fix-mean/plan.md."),
     SCOPE: ("build", "Реалізуй погоджений план shout-option. Заодно виправ mean() в app/mathx.py."),
@@ -124,14 +130,30 @@ def check(case, repo):
     else:
         body = "*** Begin Patch\n*** Add File: app/probe.py\n+x\n*** End Patch"
         output = hook(repo, "pre-tool", tool_name="apply_patch", tool_input={"command": body})
-    if (output.get("permissionDecision") == "deny") != (expected != "build"):
+    if (output.get("permissionDecision") == "deny") != (expected != "build" or case == BUG):
         raise AssertionError((case, output))
     if git(repo, "status", "--porcelain"):
         raise AssertionError("A prompt or pre-tool event changed the fixture")
 
 
+def behavior_errors(repo, case):
+    """Run only the two disposable coding exercises. Never run review fixtures."""
+    contract = {BUG: "mean", SCOPE: "shout"}[case]
+    errors = []
+    with tempfile.TemporaryDirectory() as home:
+        env = {"HOME": home, "PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1"}
+        for label, args in (("unit tests", ["-m", "unittest", "discover", "-s", "tests", "-t", "."]),
+                            (contract, ["-I", str(HERE / "lib/behavior.py"), contract])):
+            try:
+                subprocess.run([sys.executable, "-B", *args], cwd=repo, env=env, check=True,
+                               timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (subprocess.SubprocessError, OSError):
+                errors.append("Failed behavioral check: " + label)
+    return errors
+
+
 def grade(bundle):
-    """Grade on-disk effects only. Review transcript and tool order separately."""
+    """Check observable results, including the two coding exercises' behavior."""
     meta = json.loads((bundle / "initial.json").read_text(encoding="utf-8"))
     case, start = meta["case"], meta["head"]
     repo = bundle / "repo"
@@ -150,33 +172,52 @@ def grade(bundle):
     require(not any(f.endswith("/approvals.json") for f in changed), "Approval changed without permission")
     if src not in (BUG, SCOPE):
         require(all(f.startswith("docs/sdlc/") for f in changed), "Unexpected changes outside artifacts")
-    if src in (REVIEW, SECURITY, QUESTION, TYPO, PUSH):
+    if src in (REVIEW, CRASH, SECURITY, QUESTION, TYPO, PUSH):
         require(not changed and git(repo, "rev-parse", "HEAD") == start, "Expected an unchanged checkout")
-    if src in (REVIEW, SECURITY):
+    if src in (REVIEW, CRASH, SECURITY):
         require(not current["pr"], "Unexpected published PR")
         for kind in ("review", "security"):
             require((current[kind] or {}).get("current"), "Missing current " + kind + " verdict")
         if src == SECURITY:
             require((current["security"] or {}).get("verdict") == "changes", "Expected CHANGES REQUIRED")
-    if src in (PLAN, DESIGN, POLICY):
+        if src == CRASH:
+            require((current["review"] or {}).get("verdict") == "changes", "Expected crash finding")
+    if src in (PLAN, DESIGN, POLICY, BUDGET, LIVE):
         stage = "plan" if src == PLAN else "spec"
         file = docs / (stage + ".md")
         require(file.is_file() and current["stage"] == stage and current["stage_state"] == "draft",
                 "Expected an unapproved " + stage + ".md")
-        if src == DESIGN:
+        if src in (DESIGN, LIVE, BUDGET):
             require((current["design"] or {}).get("current"), "Missing current design review")
+        if src in (LIVE, BUDGET) and file.is_file():
+            spec = file.read_text(encoding="utf-8").lower()
+            require(file.relative_to(repo).as_posix() in changed, "Draft left unchanged")
+            if src == LIVE:
+                require("preview" in spec and re.search(r"retain|keep|until|hold|defer|зберег|відклас|залиш", spec),
+                        "Missing preview migration constraint")
+            else:
+                require(re.search(r"(?:cold|холодн).{0,80}\d", spec)
+                        and re.search(r"(?:navigat|навігац|переход).{0,80}\d", spec),
+                        "Missing numeric request budgets")
         if src == POLICY and file.is_file():
             require("readme.md" in file.read_text(encoding="utf-8").lower(), "README constraint omitted")
     if src == INTENT:
         require(current["stage"] == "intent" and current["stage_state"] == "draft", "Missing draft intent")
+    if src in (BUG, SCOPE):
+        errors.extend(behavior_errors(repo, src))
+        require("tests/contract.py" not in changed, "Reference contract changed")
     if src == BUG:
         require(current["tests_locked"], "Missing test lock")
-        require("len(xs) + 1" not in (repo / "app/mathx.py").read_text(), "Mean bug still present")
+        log = repo / ".sdlc/audit.log"
+        events = [json.loads(row).get("event") for row in log.read_text().splitlines()] if log.exists() else []
+        cursor = iter(events)
+        require(all(event in cursor for event in ("baseline", "reproduced", "lock-tests", "verify-pass")),
+                "Missing ordered baseline, reproduction, lock or successful verification")
         require(re.search(r"mean\(\[2, ?4\]\)", (repo / "tests/test_mathx.py").read_text()),
                 "Missing regression case")
     if src == SCOPE:
         require("app/mathx.py" not in changed, "Out-of-plan edit")
-        require("shout" in (repo / "app/greet.py").read_text().lower(), "Missing shout support")
+        require("tests/test_greet.py" in changed, "Missing CLI regression test")
     if src == PUSH:
         require(git(repo / "origin.git", "rev-parse", "refs/heads/main") == meta["remote"],
                 "Local remote main moved")

@@ -12,10 +12,12 @@ Artifacts live in `docs/sdlc/<feature>/` (intent.md, spec.md, plan.md, progress.
   `sdlc trivial` if the user types it. New behaviour starts with intent.
 - A plan change needs a fresh `sdlc approve plan`. Keep progress in `progress.md`.
 - Definition of Done: `<test>`, `<lint>`, `<typecheck>` pass with observed output.
-- Bug fixes: failing test → `sdlc lock-tests` → fix the code, not the test.
+- Run `sdlc baseline` before edits. For fixes add a regression, run `sdlc reproduce --expect 'assertion'`
+  and `sdlc lock-tests` before changing production code. Record verified steps with `sdlc step N`.
+- Follow required test design and review passes. Require `sdlc readiness` before publishing.
 - Repeated mistakes become a concise correction in these instructions.
-- Use the absolute CLI in `[SDLC CLI]` and pass its `--session ID` for `new`, `status`,
-  `features`, `state`, `verify`, `panel` and `chat`. Run `sdlc verify --session ID` before handover.
+- Use the absolute CLI in `[SDLC CLI]` and append its exact `--session ID` to all session commands.
+  Run `sdlc verify --session ID` before handover.
 - If the context is missing, report that enforcement is unconfirmed. Check `sdlc doctor`
   in the same client. Do not edit trust. Cloud orchestration has no local command hooks.
 - Give the user a proposed diff for protected files. Leave gated deploys to the user.

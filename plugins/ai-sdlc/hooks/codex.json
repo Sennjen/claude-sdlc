@@ -10,7 +10,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^(Bash|apply_patch|exec_command|shell_command|shell|Edit|Write|MultiEdit|NotebookEdit)$",
+        "matcher": "^(Bash|apply_patch|exec_command|shell_command|shell|Edit|Write|MultiEdit|NotebookEdit|(?i:mcp__.*(create|save|open)_?(pull|merge)_?request.*))$",
         "hooks": [
           { "type": "command", "command": "python3 \"${PLUGIN_ROOT}/scripts/codex.py\" pre-tool", "timeout": 15 }
         ]

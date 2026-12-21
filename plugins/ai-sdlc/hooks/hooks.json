@@ -10,6 +10,12 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "^mcp__.*([Cc]reate|[Ss]ave|[Oo]pen)_?([Pp]ull|[Mm]erge)_?[Rr]equest",
+        "hooks": [
+          { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py", "hook", "pre-publish"], "timeout": 15 }
+        ]
+      },
+      {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit",
         "hooks": [
           { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py", "hook", "pre-edit"], "timeout": 15 }
@@ -43,9 +49,17 @@
         ]
       }
     ],
+    "SubagentStart": [
+      {
+        "matcher": "sdlc-(security-|design-|test-)?reviewer$",
+        "hooks": [
+          { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py", "hook", "subagent-start"], "timeout": 30 }
+        ]
+      }
+    ],
     "SubagentStop": [
       {
-        "matcher": "sdlc-(security-|design-)?reviewer$",
+        "matcher": "sdlc-(security-|design-|test-)?reviewer$",
         "hooks": [
           { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/sdlc.py", "hook", "subagent-stop"], "timeout": 30 }
         ]

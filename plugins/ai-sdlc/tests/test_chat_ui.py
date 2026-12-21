@@ -237,7 +237,7 @@ class ChatUiTest(unittest.TestCase):
         self.write("docs/sdlc/feat-a/plan.md", "# plan\n## Work sequence\n1. [ ] First\n2. [ ] Second\n")
         self.hook("stop")
         self.prompt("sdlc approve plan")
-        self.write("docs/sdlc/feat-a/progress.md", "- [x] Step 1: done\n- [x] Step 9: unrelated\n")
+        self.write("docs/sdlc/feat-a/progress.md", test_codex.step_log(self.root, "1", "9"))
         markdown, _ = self.card()
         self.assertIn("1/2 steps", markdown)
         self.assertIn(self.path("docs/sdlc/feat-a/plan.md"), markdown)
@@ -290,7 +290,8 @@ class ChatUiTest(unittest.TestCase):
         for marker in ("SDLC REVIEW: feat-a", "SDLC SECURITY REVIEW: feat-a"):
             self.reviewer_report(marker + "\nREADY FOR HUMAN REVIEW")
         markdown, _ = self.card()
-        self.assertIn("sdlc ui create-pr", markdown)
+        # A legacy plan without steps, test mappings or baseline is not publishable.
+        self.assertNotIn("sdlc ui create-pr", markdown)
         # A later code change still makes the verification stale.
         self.write("src/app.js", "changed again\n")
         state, _ = codex_ui.view(sdlc.Project(self.root), SID)
@@ -313,9 +314,21 @@ class ChatUiTest(unittest.TestCase):
         self.assertFalse(state["verify"]["current"])
 
     def test_create_pr_waits_for_both_reviews(self):
+        from test_quality import QualityTest
+        test_codex.test_hooks.sh(self.root, "git", "checkout", "-qb", "feat/task")
         self.to_build()
-        self.write("src/app.js", "changed\n")
+        self.write("docs/sdlc/feat-a/spec.md", "## Acceptance criteria\n- AC1\n")
         self.hook("stop")
+        self.prompt("sdlc approve spec")
+        self.write("docs/sdlc/feat-a/plan.md", QualityTest.plan)
+        self.hook("stop")
+        self.prompt("sdlc approve plan")
+        self.assertEqual(self.cli("baseline", "--session", SID)[0], 0)
+        self.write("src/app.js", "changed\n")
+        self.write("tests/test_app.js", "function test_behavior() {}")
+        self.assertEqual(self.cli("step", "1", "--session", SID)[0], 0)
+        test_codex.test_hooks.sh(self.root, "git", "add", "-A")
+        test_codex.test_hooks.sh(self.root, "git", "commit", "-qm", "task")
         self.reviewer_report("SDLC REVIEW: feat-a\nREADY FOR HUMAN REVIEW")
         markdown, _ = self.card()
         self.assertIn("Review: ready · Security: not run", markdown)
@@ -421,7 +434,7 @@ class ChatUiTest(unittest.TestCase):
         self.write("docs/sdlc/feat-a/plan.md", "# plan\n## Work sequence\n1. [ ] First\n2. [ ] Second\n")
         self.hook("stop")
         self.prompt("sdlc approve plan")
-        self.write("docs/sdlc/feat-a/progress.md", "- [x] Step 1: done\n")
+        self.write("docs/sdlc/feat-a/progress.md", test_codex.step_log(self.root, "1"))
         _, parsed = self.html_card()
         self.assertEqual(parsed.progress[0]["aria-valuenow"], "1")
         self.assertEqual(parsed.progress[0]["aria-valuemax"], "2")
@@ -464,7 +477,7 @@ class ChatUiTest(unittest.TestCase):
         self.write("docs/sdlc/feat-a/plan.md", "# plan\n## Work sequence\n1. [ ] First\n2. [ ] Second\n")
         self.hook("stop")
         self.prompt("sdlc approve plan")
-        self.write("docs/sdlc/feat-a/progress.md", "- [x] Step 1: done\n")
+        self.write("docs/sdlc/feat-a/progress.md", test_codex.step_log(self.root, "1"))
         source, _ = self.html_card(language="uk")
         with tempfile.TemporaryDirectory(prefix="sdlc-ui-browser-") as directory:
             fragment = Path(directory) / "sdlc-status.html"

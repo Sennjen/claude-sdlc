@@ -117,7 +117,7 @@
   };
   function tone(value) {
     if (['approved', 'open', 'passed', 'ready', 'Trusted', 'Ready', 'Enabled', 'Detected'].includes(value)) return 'good';
-    if (['stale', 'previous change', 'locked', 'Check trust', 'Check setup', 'draft', 'Duplicate'].includes(value)) return 'warn';
+    if (['stale', 'previous change', 'locked', 'Check trust', 'Check setup', 'draft', 'Duplicate', 'unverified', 'legacy'].includes(value)) return 'warn';
     return ['failed', 'changes'].includes(value) ? 'bad' : 'muted';
   }
   function row(list, key, value, status = true) {
@@ -228,6 +228,14 @@
     if (data.active && !data.notice) {
       row(checks, 'Review', data.review);
       row(checks, 'Security', data.security);
+      if (data.stage === 'build') {
+        row(checks, 'Risk', data.risk);
+        if (data.test_design) {
+          row(checks, 'Test design', data.test_design);
+          row(checks, 'Test review', data.test_review);
+        }
+        row(checks, 'PR readiness', data.publication);
+      }
     }
     if (data.fast) checks.after(el('p', 'note warn', t('Fast-track is active.')));
     return grid;
