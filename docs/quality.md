@@ -121,13 +121,29 @@ For regular features run baseline before edits and use `sdlc step N --session ID
 each passing increment. Each step runs or reuses the configured checks. It appends a
 plan-specific entry to progress.md and keeps local evidence. Manual checkboxes alone
 cannot satisfy local readiness. Recheck steps after changing requirements or the plan.
-Local evidence does not transfer across clones or worktrees.
+`sdlc state` reports the logged steps that do not count as `to_record`: they were recorded for
+an earlier approval of the plan or written by hand. The Claude bar offers `Record steps` for
+them. Local evidence does not transfer across clones or worktrees.
 
 Two consecutive matching failures trigger independent diagnosis. The signature uses
 the command index, exit code and normalized test or error lines. It ignores timing and
 common line-number changes. It is a heuristic. Changed code can still be checked for
 recovery. Another identical failure does not start another automatic repair loop.
 The CLI can always run verification explicitly.
+
+## Work on the feature's branch
+
+The first `sdlc step N` ties the feature to the checked-out branch. A detached HEAD, a branch
+from `protected_branches` and the default branch are never recorded. When the checkout later
+lacks the commits of that branch, the bar shows `wrong branch`. The status line and the output
+of `baseline`, `reproduce`, `step`, `verify` and `Stop` warn that the checks describe other
+code. This is a warning, not a gate: a step recorded there still counts. Publication still
+needs a current verification and changes inside *Files affected*.
+
+A branch that contains the feature's commits gives no warning, for example a branch stacked on
+it or one it was merged into. The warning also ends when the feature's branch is deleted or
+renamed. When the work moved to another branch, check that branch out and run
+`sdlc branch --session ID`.
 
 ## Publication and CI
 

@@ -428,6 +428,39 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(JSON.stringify((await band.find({ key: 'actions' }))?.children)).toContain('Start building')
   })
 
+  test(`${surface}: a plan approved again asks for new records, not for a new start`, async ($, on) => {
+    const fake = fakeSdlc(on, { ...BUILD, progress: { done: 0, total: 3 }, to_record: { count: 2, reapproved: true } })
+    const { band, actionKeys } = await details($, surface)
+
+    expect(await band.find({ text: /Build · 0\/3 steps · plan re-approved/ })).toBeDefined()
+    expect(await band.find({ text: /^2 steps$/ })).toBeDefined()
+    expect(await actionKeys()).toEqual(['build', 'verify', 'changes', 'review'])
+    expect(JSON.stringify((await band.find({ key: 'actions' }))?.children)).toContain('Record steps')
+    await band.press({ key: 'build' })
+    expect(fake.ran).toEqual(['ai-sdlc:build'])
+  })
+
+  test(`${surface}: steps logged by hand are named as not recorded`, async ($, on) => {
+    fakeSdlc(on, { ...BUILD, progress: { done: 1, total: 3 }, to_record: { count: 2, reapproved: false } })
+    const band = await mount($, surface, 'AbovePrompt')
+    expect(await band.find({ text: /Build · 1\/3 steps · 2 to record/ })).toBeDefined()
+  })
+
+  test(`${surface}: a checkout without the feature's commits reads as the wrong branch`, async ($, on) => {
+    const fake = fakeSdlc(on, { ...BUILD, verify: { commands: ['npm test'], last: { ok: false, at: null, report: null } } })
+    const band = await mount($, surface, 'AbovePrompt')
+    expect(await band.find({ text: /^verify failed$/ })).toBeDefined()
+    await band.press({ key: 'hide' })
+
+    // The result belongs to other code, so the branch leads, also in a band that was hidden.
+    fake.state = { ...fake.state, off_branch: { feature: 'feat/a', current: 'feat/b' } }
+    await fake.clock.advance(10_000)
+    expect(await band.find({ text: /^wrong branch$/ })).toBeDefined()
+    expect(await band.find({ text: /^verify failed$/ })).toBeUndefined()
+    await band.press({ key: 'feature' })
+    expect(await band.find({ text: /^feat\/a$/ })).toBeDefined()
+  })
+
   test(`${surface}: some steps done: continue, review, show changes; no close yet`, async ($, on) => {
     const fake = fakeSdlc(on, BUILD)
     fake.planText = PLAN

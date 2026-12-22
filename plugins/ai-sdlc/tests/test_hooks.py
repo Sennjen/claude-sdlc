@@ -706,7 +706,8 @@ class HookTest(unittest.TestCase):
                                       "next_skill", "code_gate", "artifact", "stages", "features",
                                       "tests_locked", "fasttrack", "verify", "design_review", "design",
                                       "review", "security", "pr", "done", "test_design", "test_review",
-                                      "test_review_required", "progress", "risk"})
+                                      "test_review_required", "progress", "risk", "to_record",
+                                      "off_branch"})
         self.assertEqual(set(state["stages"]["intent"]), {"state", "path", "sha256", "approved_sha256",
                                                           "by", "at", "reason"})
         self.assertEqual(state["artifact"], "docs/sdlc/feat-a/intent.md")

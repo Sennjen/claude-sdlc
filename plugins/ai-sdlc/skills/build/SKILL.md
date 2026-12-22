@@ -22,6 +22,13 @@ each command below. Report missing context. Never invent a session or approval.
    `SDLC TEST DESIGN: <slug>` first. Check for current ready test_design in state.
    If missing or unsuccessful, report the gap. Amend the plan and seek re-approval if
    needed. Never label your own review independent.
+   When the status line warns about a wrong branch, stop and tell the user. Do not switch
+   branches yourself in a checkout with other work. Run `sdlc branch` only when the user
+   confirms that the feature moved to the current branch.
+   When the status line names logged steps that do not count, the plan was approved again or
+   the log was written by hand. Run `sdlc baseline`. For each of those steps confirm in the
+   code that the current plan step is done, then run `sdlc step N` with the flag the plan
+   marks. Do not implement it again. Never write these entries by hand.
 2. **Follow the work sequence.** One step at a time:
    - write or update the test for the step first where practical;
    - implement the smallest change that makes it pass;

@@ -140,6 +140,88 @@ approval_level: routine
         self.prompt("sdlc approve plan")
         self.assertEqual(json.loads(self.run_cli("state"))["progress"], {"total": 1, "done": 0})
 
+    def test_steps_logged_before_a_reapproval_are_reported_until_recorded_again(self):
+        self.setup_feature(plan=self.plan)
+        def state():
+            return json.loads(self.run_cli("state"))
+        self.write(self.folder + "progress.md", "- [x] Step 1: done by hand\n- [x] Step 9: not in the plan\n")
+        self.assertEqual(state()["to_record"], {"count": 1, "reapproved": False})
+        os.remove(self.path(self.folder + "progress.md"))
+        self.run_cli("baseline")
+        self.run_cli("step", "1")
+        self.assertIsNone(state()["to_record"])
+        self.assertNotIn("do not count", self.prompt("go on"))
+        self.write(self.folder + "plan.md", self.plan.replace(
+            "## Validation", "2. [ ] Add the second behavior — verify: suite\n## Validation"))
+        self.assertIsNone(state()["to_record"])  # The plan waits for approval: nothing to record yet.
+        self.assertIn("approved again", self.prompt("sdlc approve plan"))
+        self.assertEqual(state()["progress"], {"done": 0, "total": 2})
+        self.assertEqual(state()["to_record"], {"count": 1, "reapproved": True})
+        self.run_cli("baseline")
+        self.run_cli("step", "1")
+        self.assertEqual((state()["progress"]["done"], state()["to_record"]), (1, None))
+
+    def test_checks_on_another_branch_warn_until_the_work_is_there(self):
+        self.setup_feature(plan=self.plan)
+        git = lambda *args: test_hooks.sh(self.root, "git", *args)
+        off = lambda: json.loads(self.run_cli("state"))["off_branch"]
+        # The SDLC documents stay untracked, so they follow the checkout to every branch.
+        def commit(text):
+            self.write("src/app.js", text)
+            git("add", "src")
+            git("commit", "-qm", text)
+        git("branch", "other")
+        self.run_cli("baseline")
+        commit("feature")
+        self.assertIn("belongs to branch `feat/task`", self.run_cli("step", "1"))
+        self.assertIsNone(off())
+        self.assertNotIn("wrong branch", self.run_cli("verify", "--force") + self.prompt("go on"))
+
+        git("checkout", "-q", "other")
+        self.assertEqual(off(), {"feature": "feat/task", "current": "other"})
+        self.assertIn("wrong branch", self.prompt("go on"))
+        self.assertIn("wrong branch", self.run_cli("verify", "--force"))
+        self.write("src/app.js", "other work")
+        self.assertIn("wrong branch", self.hook("stop")["systemMessage"])
+        output = self.run_cli("step", "1")
+        self.assertIn("wrong branch", output)
+        self.assertNotIn("belongs to", output)
+        self.assertEqual(off()["feature"], "feat/task")
+        git("checkout", "-q", "--", "src")
+
+        # A branch on top of the feature's holds its commits. The feature keeps its own branch.
+        git("checkout", "-q", "-b", "stacked", "feat/task")
+        commit("next")
+        self.assertIsNone(off())
+        self.assertNotIn("belongs to", self.run_cli("step", "1"))
+        git("checkout", "-q", "feat/task")
+        self.assertIsNone(off())
+
+        git("checkout", "-q", "other")
+        self.assertIn("belongs to branch `other`", self.run_cli("branch"))
+        self.assertIsNone(off())
+        git("checkout", "-q", "feat/task")
+        self.assertIsNone(off())  # `other` has no commit that is missing here.
+        self.run_cli("branch")
+        git("checkout", "-q", "--detach", "other")
+        self.assertIsNone(off())
+        self.assertIn("Nothing changed", self.run_cli("branch", success=False))
+        git("checkout", "-q", "other")
+        self.assertIsNotNone(off())
+        git("branch", "-D", "feat/task")
+        self.assertIsNone(off())
+
+    def test_a_shared_branch_never_belongs_to_a_feature(self):
+        self.write("sdlc.config.json", json.dumps({"verify": ["true"], "protected_branches": ["feat/*"]}))
+        self.setup_feature(plan=self.plan)
+        self.run_cli("baseline")
+        self.assertNotIn("belongs to", self.run_cli("step", "1"))
+        self.assertIn("Nothing changed", self.run_cli("branch", success=False))
+        test_hooks.sh(self.root, "git", "checkout", "-qb", "develop")
+        test_hooks.sh(self.root, "git", "update-ref", "refs/remotes/origin/develop", "HEAD")
+        test_hooks.sh(self.root, "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+        self.assertIn("Nothing changed", self.run_cli("branch", success=False))
+
     def test_manual_checkboxes_are_not_proof_and_bad_mappings_are_reported(self):
         self.setup_feature(plan=self.plan, spec="## Acceptance criteria\n- AC1\n- AC2\n")
         refused = subprocess.run([sys.executable, test_hooks.SCRIPT, "cli", "step", "1", "--session", SID],

@@ -198,7 +198,7 @@ async function refresh($: EngineInterface): Promise<SdlcState | null> {
       announce($, prev, next)
       // A band hidden with its × comes back when there is something new to do.
       const where = (s: SdlcState | null) =>
-        s && s.enabled ? `${s.active}/${s.stage}/${s.stage_state}/${designState(s)}/${reviewState(s)}/${!!s.pr}` : ''
+        s && s.enabled ? `${s.active}/${s.stage}/${s.stage_state}/${designState(s)}/${reviewState(s)}/${!!s.pr}/${!!s.off_branch}` : ''
       if (prev && where(prev) !== where(next)) await update($, hiddenAtom, () => false)
       // A request ends once the tests are unlocked, by the button or a typed command.
       if (!next.enabled || !next.tests_locked) await update($, unlockAtom, () => null)
@@ -391,6 +391,8 @@ function nextAction($: EngineInterface, s: On, steps: Steps = NO_STEPS): Action 
       return build('Review test design')
     if (!isBuilt(s, steps)) {
       if (steps.total === 0) return build('Build')
+      // Work logged before the plan was approved again: it needs a new record, not a new start.
+      if (s.to_record) return build('Record steps')
       return build(steps.done === 0 ? 'Start building' : 'Continue building')
     }
     // A finished build goes through review, then the PR; the feature closes once the PR exists.
@@ -647,7 +649,10 @@ function whereText(s: On, steps: Steps = NO_STEPS): string {
     if (s.pr) return 'Build · PR created'
     if (reviewState(s) === 'ready') return 'Build · review passed'
   }
-  if (s.stage === 'build' && steps.total > 0) return `Build · ${steps.done}/${steps.total} steps`
+  if (s.stage === 'build' && steps.total > 0) {
+    const why = !s.to_record ? '' : s.to_record.reapproved ? ' · plan re-approved' : ` · ${s.to_record.count} to record`
+    return `Build · ${steps.done}/${steps.total} steps${why}`
+  }
   if (s.stage === 'build') return `Build · ${verifiedNow(s) ? 'verify passed' : 'in progress'}`
   const doing = s.stage_state === 'missing' ? 'not started'
     : s.stage_state === 'stale' ? 'changed after approval' : 'waiting for approval'
@@ -665,7 +670,9 @@ function Summary(els: Els, $: EngineInterface, s: On, steps: Steps) {
   const partial = s.stage === 'build' && !s.pr && reviewState(s) === 'ready'
     ? s.readiness?.status === 'unverified' ? 'unverified' : s.readiness?.status === 'legacy' ? 'legacy checks' : ''
     : ''
-  const failed = s.verify.last && !s.verify.last.ok ? 'verify failed' : changes ? 'changes required' : ''
+  // On another branch the results below describe other code, so that comes first.
+  const failed = s.off_branch ? 'wrong branch'
+    : s.verify.last && !s.verify.last.ok ? 'verify failed' : changes ? 'changes required' : ''
   const warn = failed || partial || (s.tests_locked ? 'tests locked' : '')
   const info = s.stage && s.stage !== 'build' ? s.stages[s.stage] : undefined
   const isFile = !!info && (info.state === 'draft' || info.state === 'stale')
@@ -951,6 +958,14 @@ function Details(
     ...(progressText
       ? [{ key: 'building', label: 'Building', labelText: 'Building', value: progressText, valueText: progressText }]
       : []),
+    ...(progressText && s.to_record
+      ? [{ key: 'to-record', label: 'To record', labelText: 'To record', value: `${s.to_record.count} steps`,
+          valueText: `${s.to_record.count} steps` }]
+      : []),
+    ...(s.off_branch
+      ? [{ key: 'branch', label: 'Switch to', labelText: 'Switch to',
+          value: <Text color={ERROR} wrap="truncate-end">{s.off_branch.feature}</Text>, valueText: s.off_branch.feature }]
+      : []),
     { key: 'gate', label: 'Code gate', labelText: 'Code gate', value: gate, valueText: gate },
     { key: 'verify', label: 'Verify', labelText: 'Verify',
       value: last && !last.ok ? <Text color={ERROR}>{verify}</Text> : verify, valueText: verify },
@@ -1007,7 +1022,7 @@ function Details(
   const steps = files.steps
   const building = s.active && s.stage === 'build'
   // With numbered plan steps the build's progress decides; without, the verify result does.
-  const started = steps.total === 0 || steps.done > 0
+  const started = steps.total === 0 || steps.done > 0 || !!s.to_record
   const finished = isBuilt(s, steps)
   if (building && started && !verified) {
     actions.push({ key: 'verify', label: 'Run verify', hotkey: 'v', run: () => runCommand($, '/ai-sdlc:verify') })

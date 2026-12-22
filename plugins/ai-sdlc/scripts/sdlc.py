@@ -3,7 +3,7 @@
 
 Hooks (stdin = hook JSON):   sdlc.py hook <prompt|pre-edit|pre-bash|pre-publish|post-edit|post-tool|subagent-start|subagent-stop|stop>
 Project CLI:                 sdlc.py cli <status|state|chat|panel|doctor|new|features|template-diff>
-Quality checks:              sdlc.py cli <baseline|reproduce|lock-tests|step|verify|readiness|metrics>
+Quality checks:              sdlc.py cli <baseline|reproduce|lock-tests|step|branch|verify|readiness|metrics>
 
 The plugin is inert in any repository that has no sdlc.config.json.
 Stage approvals are recorded only from real user prompts (UserPromptSubmit),
@@ -430,11 +430,17 @@ class Project(object):
             approvals = self.approvals(slug)
             states = ", ".join("%s=%s" % (s, self.stage_state(slug, s, approvals)) for s in STAGES)
             stage, st = self.current_stage(slug)
+            warning = off_branch_warning(self, slug)
             line = "[SDLC] Feature `%s` (%s) -> stage %s." % (slug, states, STAGE_LABEL[stage])
             if stage == "build":
                 reason = code_gate(self, sid)
                 line += (" Code gate CLOSED. " + reason if reason else
                          " Code gate OPEN. Follow plan.md; use %s." % STAGE_SKILL[stage])
+                again = quality.steps_to_record(self, slug, plan_progress(self, slug)["done"])
+                if again and not warning:  # On another branch nothing should be recorded.
+                    line += (" Logged steps that do not count for the approved plan: %d%s. Run sdlc "
+                             "baseline, then sdlc step N for each one whose work is in the code." %
+                             (again["count"], " (it was approved again)" if again["reapproved"] else ""))
             else:
                 action = "write %s.md" % stage if st == "missing" else (
                     "finish %s.md, then ask the user to type `sdlc approve %s`" % (stage, stage))
@@ -455,6 +461,8 @@ class Project(object):
                         line += (" No design review of this version yet: run it before asking for "
                                  "approval (step *Design review* of the skill).")
             lines.append(line)
+            if warning:
+                lines.append("[SDLC] " + warning)
         if sess.get("fasttrack"):
             lines.append("[SDLC] Fast-track (trivial change) is active for this session: code gate "
                          "open, verification still required.")
@@ -507,7 +515,8 @@ class Project(object):
                "verify": {"commands": checks_for(self, slug), "last": self.last_verify(sid) if sid else None},
                "design_review": "advisory" if self.design_on() else "off", "design": None,
                "review": None, "security": None, "test_design": None, "test_review": None,
-               "risk": risk_level(self, slug), "test_review_required": False, "pr": None}
+               "risk": risk_level(self, slug), "test_review_required": False, "pr": None,
+               "off_branch": off_branch(self, slug)}
         out["verify"]["current"] = verification_current(self, self.session(sid) if sid else {}, snapshot, slug)
         if slug:
             approvals = self.approvals(slug)
@@ -550,6 +559,7 @@ class Project(object):
         if code_gate(self, sid) is None:
             out["code_gate"] = "open"
         out["progress"] = plan_progress(self, slug)
+        out["to_record"] = quality.steps_to_record(self, slug, out["progress"]["done"])
         out["verify"]["diagnosis_required"] = diagnosis_needed(self.session(sid), slug)
         if include_readiness and out["stage"] == "build":
             out["readiness"] = readiness(self, sid, state=out, snapshot=snapshot)
@@ -1513,6 +1523,55 @@ def base_commit(p):
     return base
 
 
+def current_branch(p):
+    """The checked-out branch, or None on a detached HEAD and outside Git."""
+    rc, out = git(p.root, "symbolic-ref", "--short", "-q", "HEAD")
+    return os.fsdecode(out).strip() if rc == 0 else None
+
+
+def has_branch(p, name):
+    return git(p.root, "show-ref", "--verify", "--quiet", "refs/heads/" + name)[0] == 0
+
+
+def remember_branch(p, slug, moved=False):
+    """Tie the feature to the branch its first step is recorded on. The branch stays until it
+    is gone, or until `sdlc branch` says the work moved: a step recorded elsewhere by mistake
+    must not make the wrong branch the right one. A shared branch belongs to no feature.
+    Returns the new branch, or None when nothing changed."""
+    here = current_branch(p)
+    rc, default = git(p.root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+    if (not here or matches(here, p.cfg["protected_branches"])
+            or (rc == 0 and os.fsdecode(default).strip() == "origin/" + here)):
+        return None
+    known = (p.feature_value(slug, "branch") or {}).get("name")
+    if here == known or (known and not moved and has_branch(p, known)):
+        return None
+    p.set_feature_value(slug, "branch", {"name": here, "at": now()})
+    p.audit("branch", feature=slug, name=here, previous=known)
+    return here
+
+
+def off_branch(p, slug):
+    """The feature's branch and the checked-out one, when this checkout lacks the feature's
+    commits. A check run here then describes other code. A branch stacked on the feature's
+    branch, or one it was merged into, contains them. A branch that is gone says nothing."""
+    known = ((p.feature_value(slug, "branch") if slug else None) or {}).get("name")
+    here = current_branch(p) if known else None
+    if not here or here == known or not has_branch(p, known):
+        return None
+    rc, _ = git(p.root, "merge-base", "--is-ancestor", "refs/heads/" + known, "HEAD")
+    return {"feature": known, "current": here} if rc == 1 else None
+
+
+def off_branch_warning(p, slug):
+    found = off_branch(p, slug)
+    return found and (
+        "WARNING: wrong branch. Feature `%s` is built on branch `%s`, but this checkout is on `%s` "
+        "without those commits. Checks and sdlc step here describe other code, not the feature. Tell the user, and "
+        "do not fix or record anything for the feature here. If its work moved to this branch, run "
+        "sdlc branch." % (slug, found["feature"], found["current"]))
+
+
 class Snapshot:
     """Share Git queries only within one read. Never reuse this across edits or checks."""
     def __init__(self, project):
@@ -1641,11 +1700,18 @@ def reproduction_open(p, slug):
                              evidence_snapshot(p, slug, red["base"], "intent").items())
 
 
+def warn_off_branch(p, slug):
+    warning = off_branch_warning(p, slug)
+    if warning:
+        print(warning)
+
+
 def collect_evidence(p, sid, expected=None):
     """Capture pre-change inputs or a new, expected failing assertion. Never cache it as a pass."""
     slug = p.active(sid)
     if not slug or p.current_stage(slug)[0] != "build":
         raise ValueError("An approved plan is required.")
+    warn_off_branch(p, slug)
     if not checks_for(p, slug):
         if expected is not None:
             raise ValueError("No verify commands are configured. A reproduction needs a command to run.")
@@ -2222,6 +2288,7 @@ def record_step(p, sid, number, mode):
     steps = dict(quality.steps(quality.document(p, slug, "plan")))
     if number not in steps or mode not in ("verified", "reproduced", "locked"):
         raise ValueError("Expected sdlc step N [--reproduced|--locked] for an approved step.")
+    warn_off_branch(p, slug)
     if not checks_for(p, slug):
         if mode != "verified":
             raise ValueError("No verify commands are configured. A reproduction needs a command to run.")
@@ -2265,7 +2332,10 @@ def record_step(p, sid, number, mode):
             file.write("\n<!-- sdlc-plan: %s -->\n- [x] Step %s: %s\n" % (plan, number, mode))
         p.set_feature_value(slug, "steps", records)
         p.audit("step", feature=slug, step=number, result=mode)
+        branch = remember_branch(p, slug)
     print("Step %s recorded (%s)." % (number, mode))
+    if branch:
+        print("`%s` now belongs to branch `%s`." % (slug, branch))
     return 0
 
 
@@ -2488,6 +2558,8 @@ def hook_stop(data, p):
     with p.transaction():
         remember_pending(p, sid)
     ok, report = verify(p, sid, automatic=True)
+    if report:
+        report = "\n".join(filter(None, (report, off_branch_warning(p, p.active(sid)))))
     if ok is None:
         if report:
             emit({"systemMessage": report})
@@ -2619,6 +2691,20 @@ def cli(argv):
             for note in report["notes"]:
                 print("Note: " + note)
         return 0 if report["ready"] else 1
+    if verb == "branch":
+        if argv[1:]:
+            raise ValueError("Usage: sdlc branch [--session ID]")
+        slug = p.active(sid)
+        if not slug:
+            raise ValueError("No active feature.")
+        remember_branch(p, slug, moved=True)
+        known = (p.feature_value(slug, "branch") or {}).get("name")
+        if not known or known != current_branch(p):
+            print("Nothing changed. Check out the feature's own branch first: a detached HEAD, a "
+                  "protected branch or the default branch cannot belong to one feature.")
+            return 1
+        print("`%s` belongs to branch `%s`." % (slug, known))
+        return 0
     if verb in ("baseline", "reproduce", "lock-tests"):
         if verb == "reproduce":
             if len(argv) != 3 or argv[1] != "--expect" or not argv[2].strip():
@@ -2631,8 +2717,10 @@ def cli(argv):
         if argv[1:] not in ([], ["--force"]):
             print("Usage: sdlc verify [--session ID] [--force]", file=sys.stderr)
             return 2
-        ok, report = verify(p, sid or os.environ.get("CODEX_THREAD_ID"), force="--force" in argv)
+        sid = sid or os.environ.get("CODEX_THREAD_ID")
+        ok, report = verify(p, sid, force="--force" in argv)
         print(report)
+        warn_off_branch(p, p.active(sid))
         return 0 if ok else 1
     if verb == "status":
         print(p.status(sid, verbose=True))
@@ -2682,7 +2770,7 @@ def cli(argv):
               % (verb, verb))
         return 1
     print("Usage: sdlc <status|state|chat|features|new <slug> [type]|baseline|reproduce --expect TEXT|"
-          "lock-tests|step N|verify [--force]|readiness [--json]|metrics [--version VERSION]|"
+          "lock-tests|step N|branch|verify [--force]|readiness [--json]|metrics [--version VERSION]|"
           "template-diff|doctor|panel> [--session ID]")
     return 2
 

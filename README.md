@@ -142,8 +142,8 @@ sdlc panel                      open the live read-only view beside chat (local 
 
 In an interactive session the plugin shows a band above the prompt, for example
 `feat-a  spec.md · waiting for approval  [Approve spec]  ×`. It holds the active feature, its
-stage, a warning (`verify failed`, `changes required`, `tests locked`) and the one action that
-moves it on:
+stage, a warning (`wrong branch`, `verify failed`, `changes required`, `tests locked`) and the
+one action that moves it on:
 
 | When | Action |
 |------|--------|
@@ -152,6 +152,7 @@ moves it on:
 | A spec or plan without a design review of its current text | `Review spec` / `Review plan` (runs `/ai-sdlc:spec review` or `/ai-sdlc:plan review`), with `Approve <stage>` beside it |
 | The artifact is a draft or changed | `Approve <stage>` / `Re-approve <stage>`, one click |
 | Build | `Start building` / `Continue building` (runs `/ai-sdlc:build`), with `n/N steps` |
+| Logged steps do not count for the approved plan | `Record steps` (runs `/ai-sdlc:build`), with `plan re-approved` or `N to record` beside `n/N steps` |
 | Every plan step is done, no current reviews | `Review` (runs `/ai-sdlc:review`); `Review again` after `CHANGES REQUIRED` from either reviewer |
 | All publication checks passed | `Create PR` (runs `/ai-sdlc:review pr`) |
 | The PR exists | `Close feature` (`sdlc done`) |
@@ -167,7 +168,9 @@ make active). It only fills in the text; the command still runs when you send it
 
 The build counts the numbered steps under `## Work sequence` in `plan.md` and the
 `- [x] Step N: ...` lines in `progress.md`. Publication requires numbered steps, a versioned progress log and local evidence
-from `sdlc step N`. With verify commands a hand-written checkbox is not counted. A review counts while the code it read is unchanged: the `SubagentStart` hook
+from `sdlc step N`. With verify commands a hand-written checkbox is not counted. Steps recorded
+before the plan was approved again are not counted either: the bar then says so instead of
+offering a new start. A review counts while the code it read is unchanged: the `SubagentStart` hook
 records what the reviewer can read, and the `SubagentStop` hook, or in auto mode the
 `PostToolUse` hook on `SubagentHandback`,
 keeps the verdict line (`READY FOR HUMAN REVIEW` or `CHANGES REQUIRED`) of `sdlc-reviewer` and
@@ -178,15 +181,20 @@ the code, approved requirements, skip state or review policy invalidate the verd
 A design review covers the corresponding document, upstream requirements and policy. The PR
 URL comes from the output of `gh pr create`, `glab mr create` or a forge MCP tool that creates
 a pull or merge request. Each verdict and the PR URL live in their own file under
-`.sdlc/features/<feature>/`. `×` hides the band until the stage, a review or the PR changes.
+`.sdlc/features/<feature>/`. `×` hides the band until the stage, a review or the PR changes, or
+until the checkout moves to a wrong branch.
+
+`wrong branch` means that the checkout lacks the commits of the branch the feature is built on,
+so a check run here describes other code. The first `sdlc step N` records that branch. See
+[Work on the feature's branch](docs/quality.md#work-on-the-features-branch).
 
 `SDLC` in the footer, or the feature's name in the band, unfolds the details:
 
 - **Artifacts**: `intent.md`, `spec.md`, `plan.md`, `progress.md` and `approvals.json` with
   their state. A name opens the file in the desktop's Files pane (elsewhere, in the default app).
-- **Status**: build steps, the code gate, the last verify result, the design review of the
-  spec or plan that waits for approval, the code and security reviews, a link to the PR,
-  fast-track and the test lock.
+- **Status**: build steps and the ones to record again, the branch to switch to, the code gate,
+  the last verify result, the design review of the spec or plan that waits for approval, the
+  code and security reviews, a link to the PR, fast-track and the test lock.
 - **Actions**: the next action, `Run verify`, `Show changes` (the Diff pane), `Review`,
   `Close feature`, `Unlock tests` and `End fast-track`.
 - **Other features**: one row per open feature with its stage; a row makes that feature active
@@ -233,8 +241,8 @@ it did not load; the gates keep working because they are command hooks. In `clau
 draws nothing, so there is no band.
 
 Use the plugin's `bin/sdlc` for `status`, `state`, `features`, `new <slug> [type]`, `chat`,
-`panel`, `baseline`, `reproduce`, `lock-tests`, `step`, `verify`, `readiness`, `metrics`, `doctor` and
-`template-diff`. In both clients follow `[SDLC CLI]` and pass
+`panel`, `baseline`, `reproduce`, `lock-tests`, `step`, `branch`, `verify`, `readiness`, `metrics`,
+`doctor` and `template-diff`. In both clients follow `[SDLC CLI]` and pass
 `--session ID` for session-specific commands. The JSON from `state` includes verification
 freshness. `verify --session ID` and `Stop` reuse the same passing result for unchanged
 files and checks. Add `--force` to repeat it. The initial prompt records existing changes

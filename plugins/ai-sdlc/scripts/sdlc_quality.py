@@ -115,6 +115,20 @@ def progress(project, slug, strict=False, passing_only=False):
     return {"done": len(numbers & done), "total": len(numbers)}
 
 
+def steps_to_record(project, slug, counted):
+    """Approved steps the log marks done beyond the `counted` ones: recorded for an earlier
+    approval of the plan, or written by hand. The work may exist, but the count omits it."""
+    if not slug or project.current_stage(slug)[0] != "build":
+        return None
+    numbers = {n for n, _ in steps(document(project, slug, "plan"))}
+    logged = set(re.findall(r"^\s*-\s*\[[xX]\]\s*Step\s+(\d+)\b", document(project, slug, "progress"),
+                            re.M | re.I))
+    count = len(numbers & logged) - counted
+    if count <= 0:
+        return None
+    return {"count": count, "reapproved": bool(project.approvals(slug)["plan"].get("prior_progress"))}
+
+
 def coverage(project, slug, plan):
     """Require a test file for each approved AC. Test semantics belong to the reviewers."""
     skipped = project.approvals(slug).get("spec", {}).get("skipped")

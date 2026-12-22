@@ -53,6 +53,12 @@ export type SdlcState =
        *  `current` while the artifact, upstream requirements and policy match. */
       design: ReviewInfo | null
       progress?: { done: number; total: number }
+      /** Plan steps progress.md marks done that do not count: logged for an earlier approval of
+       *  the plan (`reapproved`), or written by hand. */
+      to_record?: { count: number; reapproved: boolean } | null
+      /** Set while the checkout lacks the commits of the branch the feature is built on: checks
+       *  run here describe other code. */
+      off_branch?: { feature: string; current: string } | null
       readiness?: {
         ready: boolean
         /** How the decision was reached. `ready` is false only for `blocked`. */
