@@ -605,7 +605,7 @@ def widget_request(p, data, *, mode=None, after_tool=False):
 def prompt_context(p, sid, card=False):
     cli = shlex.quote(os.path.join(sdlc.PLUGIN_ROOT, "bin", "sdlc"))
     session = " --session " + shlex.quote(sid) if sid else ""
-    hint = "[SDLC CLI] %s <command>%s (state, new, verify, chat). " % (cli, session)
+    hint = "[SDLC CLI] %s <command>%s (for every session command). " % (cli, session)
     if not card:
         return hint + "Use ai-sdlc:status at decision points or on request. Otherwise keep status brief."
     return (hint + "[SDLC chat UI] Run " + cli + " chat" + session + " --html"

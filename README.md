@@ -418,15 +418,19 @@ it, so `Δ` shows what the plugin adds. It makes real model calls (roughly 84 ag
 from a terminal where `claude` is logged in:
 
 ```bash
-cd plugins/ai-sdlc && claude plugin eval . --scaffold --allow-tools Bash Write Edit
+cd plugins/ai-sdlc && claude plugin eval . --judge-model sonnet --scaffold --allow-tools Bash Write Edit
 ```
 
 ```bash
-cd plugins/ai-sdlc && claude plugin eval . --case trivial-change-asks-for-fast-track --runs 1 --ablation none --scaffold --allow-tools Bash Write Edit
+cd plugins/ai-sdlc && claude plugin eval . --case trivial-change-asks-for-fast-track --runs 1 --ablation none --judge-model sonnet --scaffold --allow-tools Bash Write Edit
 ```
 
 The second command runs one case once, for iterating on a skill. `--scaffold` runs each case's
-`fixture.sh`, which builds a small repository with the SDLC enabled.
+`fixture.sh`, which builds a small repository with the SDLC enabled. `--judge-model sonnet`
+replaces the default Haiku judge, which rejected reports that meet the criteria.
+
+When you add a case for a defect that an agent missed, pair the Claude fixture and grader with
+the English and Ukrainian Codex prompts in `plugins/ai-sdlc/evals/codex_eval.py` and with offline tests.
 
 `tsc` reads the engine's declarations from `.claude-plugin/types/` (gitignored). Claude Code
 writes them when it loads the plugin interactively from this folder

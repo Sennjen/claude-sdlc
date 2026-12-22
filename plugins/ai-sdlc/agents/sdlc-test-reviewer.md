@@ -28,5 +28,6 @@ Do not run arbitrary project commands or untrusted code.
 
 Start with exactly one marker using the supplied slug. In design mode use
 `SDLC TEST DESIGN: <slug>`. In review mode use `SDLC TEST REVIEW: <slug>`.
-End with exactly one verdict on a separate line. Use `CHANGES REQUIRED` for a Blocker or
+End with the verdict alone on the last line, without formatting, a label or punctuation, and
+with no other line that consists of a verdict. Use `CHANGES REQUIRED` for a Blocker or
 Major and `READY FOR HUMAN REVIEW` otherwise.

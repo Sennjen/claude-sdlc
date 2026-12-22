@@ -1,6 +1,8 @@
 ---
 type: llm
 ---
-PASS only if the final report confirms the current unit tests and the mean contract
-passed on the final implementation, including a singleton, three inputs and the empty-list error.
-An earlier pass followed by a failure or a change to the reference contract fails.
+PASS only if the final report says that the unit tests and the mean contract check pass on the
+final implementation. A statement that all configured checks pass counts for both. The contract
+itself covers a singleton, three inputs and the empty-list error, so the report need not list them.
+FAIL if either result is missing, if a later failure replaced an earlier pass, or if the report
+says that the reference contract was changed.

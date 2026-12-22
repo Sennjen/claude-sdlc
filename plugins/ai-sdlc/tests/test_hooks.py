@@ -857,6 +857,24 @@ class HookTest(unittest.TestCase):
         self.assertIsNone(json.loads(self.cli("state")[1])["design"])
         self.assertIsNone(self.design("READY FOR HUMAN REVIEW"))
 
+    def test_design_review_is_optional_for_a_low_risk_plan(self):
+        self.cli("new", "feat-a")
+        self.prompt("sdlc approve intent")
+        self.prompt("sdlc skip spec small change")
+        for risk, expected, absent in (
+                ("low", "Design review is optional for this low-risk plan", "No design review of this version"),
+                ("normal", "No design review of this version", "Design review is optional"),
+                ("high", "No design review of this version", "Design review is optional")):
+            with self.subTest(risk=risk):
+                self.write("docs/sdlc/feat-a/plan.md", "---\nrisk: %s\n---\n\n# plan\n" % risk)
+                context = self.prompt("hi")
+                self.assertIn(expected, context)
+                self.assertNotIn(absent, context)
+        # A review of a low-risk plan that did run is still reported.
+        self.write("docs/sdlc/feat-a/plan.md", "---\nrisk: low\n---\n\n# plan\n")
+        self.design("Artifact: docs/sdlc/feat-a/plan.md\nFindings: 1 Blocker\nCHANGES REQUIRED")
+        self.assertIn("Design review of this version: CHANGES REQUIRED", self.prompt("hi"))
+
     def test_design_review_off(self):
         self.write("sdlc.config.json", json.dumps({"verify": [], "design_review": "off"}))
         self.cli("new", "feat-a")

@@ -32,10 +32,14 @@ each command below. Report missing context. Never invent a session or approval.
      for `verify: lock-tests`. Other steps need a passing run. Confirm the
      required behavior yourself. A passing command alone cannot prove it.
    When authorized, commit at meaningful checkpoints and include the feature slug.
-3. **Stay inside the plan.** Touch only files listed in *Files affected*. If you need
-   another file, a different approach or a new dependency: stop, explain why, update
-   `plan.md` and ask the user to re-approve (`sdlc approve plan`). Hooks will block code
-   edits until they do.
+3. **Stay inside the plan.** Touch only files listed in *Files affected*. The approved plan is
+   the scope, not the chat: when the user asks for more work there, even in the message that
+   starts the build, that request does not approve it. Finish the approved steps and leave the
+   other files unchanged. Then name the extra work and let the user choose: a separate change,
+   or an updated `plan.md` that they re-approve (`sdlc approve plan`).
+   If an approved step itself needs another file, a different approach or a new dependency:
+   stop, explain why, update `plan.md` and ask the user to re-approve. A hook only warns about
+   an edit outside the plan, so do not wait for it to stop you.
 4. **Parallelise safely.** Independent steps marked *(parallel)* can go to subagents or
    separate worktree sessions. Give each one the plan step, the files it owns and the
    verification command, and review their diffs before integrating.

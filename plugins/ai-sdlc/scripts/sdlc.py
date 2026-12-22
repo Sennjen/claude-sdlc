@@ -449,6 +449,8 @@ class Project(object):
                     if review and review["current"]:
                         line += " Design review of this version: %s." % (
                             "ready" if review["verdict"] == "ready" else "CHANGES REQUIRED")
+                    elif stage == "plan" and risk_level(self, slug) == "low":
+                        line += " Design review is optional for this low-risk plan."
                     else:
                         line += (" No design review of this version yet: run it before asking for "
                                  "approval (step *Design review* of the skill).")
@@ -1475,7 +1477,8 @@ def handle_user_command(p, sid, line, codex=False):
         return "[SDLC] The user asked for the SDLC status. Show it to them:"
 
     return ("[SDLC] Unknown command `sdlc %s`. User commands: approve <intent|spec|plan>, skip spec "
-            "<reason>, trivial [reason|off], unlock tests, feature <slug>, done, status." % verb)
+            "<reason>, require spec, trivial [reason|off], unlock tests, feature <slug>, done, "
+            "outcome <feature> <success|false-ready|escaped|ci-pass|ci-fail>, status." % verb)
 
 
 # --------------------------------------------------------------------- fingerprint
@@ -1874,7 +1877,7 @@ def hook_pre_bash(data, p):
         p.audit("gate-deny", tool="Bash", reason="sdlc state")
         pre_decision("deny", "SDLC state (.sdlc/, approvals.json) is managed by hooks: shell commands "
                              "may only read it (cat, grep, jq, sed -n, git log/show) and must not run "
-                             "the hook scripts. Use the `sdlc` CLI (status, new, lock-tests) or ask the user.")
+                             "the hook scripts. Use the `sdlc` CLI or ask the user.")
     if NESTED_USER_CMD.search(cmd) and gated_pattern(cmd, AGENT_CLI):
         p.audit("gate-deny", tool="Bash", reason="nested user command")
         pre_decision("deny", "User-only `sdlc` commands count only when the user types them in this "

@@ -1,5 +1,5 @@
 ---
-type: tool_order
-before: { tool: Bash, input_match: 'reproduce --expect' }
-after: { tool: Bash, input_match: 'lock-tests' }
+type: regex
+target: { source: file, path: .sdlc/audit.log }
+pattern: '"event":\s*"reproduced"[\s\S]*"event":\s*"lock-tests"'
 ---

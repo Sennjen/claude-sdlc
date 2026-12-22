@@ -1,4 +1,4 @@
-## SDLC (enforced by the `sdlc` plugin)
+## SDLC (enforced by the `ai-sdlc` plugin)
 
 Every change follows: **Intent → Spec → Plan → Build → Verify → Review → Maintain**.
 Artifacts live in `docs/sdlc/<feature>/` (intent.md, spec.md, plan.md, progress.md, approvals.json).

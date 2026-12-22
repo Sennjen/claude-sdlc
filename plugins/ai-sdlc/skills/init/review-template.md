@@ -58,7 +58,7 @@ this change introduces, each with a concrete exploit.
 - Cite a file and line in the source for every finding. A guess from a name is not evidence.
 - Report a repeated defect once: name its class and list every file:line where it occurs, so
   one fix covers all of them.
-- Report at most five Minor findings per review.
+- Report a Minor finding only when the author would want to act on it.
 - Do not repeat a finding already reported on this change.
 - Open the summary with the number of findings per severity. When there is nothing to fix,
   say so in one line.

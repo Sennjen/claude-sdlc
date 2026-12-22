@@ -5,9 +5,9 @@ description: "SDLC stage 6 (Maintain) - turn incidents, alerts, metric breaches 
 
 # Stage 6 - Close the loop
 
-In Codex, use the absolute path in `[SDLC CLI]` for `sdlc` and pass its `--session ID`
-to `new`, `state`, `status`, `features`, `verify` and `chat`. Without that context, report
-that automatic enforcement is unconfirmed. Never invent a session or approval.
+Use the absolute path in `[SDLC CLI]` for `sdlc` and pass its exact `--session ID` to each
+`sdlc` command you run. Without that context, report that automatic enforcement is
+unconfirmed. Never invent a session or approval.
 
 **Inspection is read-only by default.** For an audit or investigation, report findings
 and proposed changes. Only create artifacts or edit files when the user requests changes.
@@ -27,8 +27,7 @@ In Codex, provide a proposed diff for protected paths and leave application to t
   For each material defect missed by an agent, add a minimal, sanitized scenario to
   the team's agent evaluations. Include the wrong implementation, expected behavior,
   a correct control, an observable grader and the stage that should catch it. Confirm
-  that the broken control fails and the repaired control passes. In this plugin pair the
-  Claude fixture and grader with the English and Ukrainian Codex prompts and offline tests.
+  that the broken control fails and the repaired control passes.
 - **Institutional knowledge:** if the agent or the team made the same mistake twice, add a
   one-line rule to `AGENTS.md` (Codex), `CLAUDE.md` (Claude Code), or a skill
   (organisation-wide). Keep repository instructions short: replace stale rules.

@@ -37,7 +37,8 @@ that automatic checks are unconfirmed. Keep an inspection read-only even with mi
      remains outstanding. For critical logic run the project's mutation tests in an
      isolated checkout when available. Record surviving mutations or missing tooling.
 
-   Require the exact marker on line one and an exact final line of `READY FOR HUMAN REVIEW`
+   In Codex, require the exact marker on line one of each report. In Claude Code, only the
+   test review starts with a marker. In both, require an exact final line of `READY FOR HUMAN REVIEW`
    or `CHANGES REQUIRED`, without formatting or punctuation, and no other line that consists
    of a verdict. Claude Code returns a report
    with another verdict form or a second verdict line to its reviewer once. A rejected report voids the earlier

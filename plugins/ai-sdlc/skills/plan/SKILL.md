@@ -5,9 +5,9 @@ description: "SDLC stage 3a (Build planning) - produce docs/sdlc/FEATURE/plan.md
 
 # Stage 3a - Implementation plan
 
-In Codex, use the absolute path in `[SDLC CLI]` for `sdlc` and pass its `--session ID`
-to `new`, `state`, `status`, `features`, `verify` and `chat`. Without that context, report
-that automatic enforcement is unconfirmed. Never invent a session or approval.
+Use the absolute path in `[SDLC CLI]` for `sdlc` and pass its exact `--session ID` to each
+`sdlc` command you run. Without that context, report that automatic enforcement is
+unconfirmed. Never invent a session or approval.
 
 Design review happens here, while changing course is still a matter of editing a
 document. Code edits stay blocked by hooks until the user approves this plan.
@@ -21,9 +21,8 @@ sections. After leaving plan mode, save it unchanged to `docs/sdlc/<slug>/plan.m
 Accepting a conversational plan does not approve that file: the user must still type
 `sdlc approve plan`. Otherwise, write `plan.md` directly using `apply_patch`.
 
-**Claude Code plan mode.** The playbook drafts the plan in Claude Code plan mode, where you can read the
-codebase but not change it. The SDLC bar's *Write plan* runs this skill in the current mode;
-the user enters plan mode only by choice (`Shift+Tab`). If the session is in plan mode:
+**Claude Code plan mode.** This skill runs in the session's current mode; the user enters
+plan mode only by choice (`Shift+Tab`). If the session is in plan mode:
 - do steps 1 and 2 as below, then present the plan with ExitPlanMode instead of writing
   `plan.md` (plan mode allows no file writes). Use the template's sections, so the plan
   the user accepts is the one that lands in `plan.md`;
@@ -73,7 +72,8 @@ Outside plan mode, follow the same steps and write `plan.md` directly.
      subagent. In Codex, a fresh read-only subagent with the
      [design reviewer procedure](../../agents/sdlc-design-reviewer.md); its first output line
      must be `SDLC DESIGN REVIEW: <slug>`. Require `Artifact: <artifacts_dir>/<slug>/plan.md`
-     on line two with the actual path, without formatting, and the exact verdict on the final line. Check
+     with the actual path, without formatting, on line one in Claude Code and on line two in
+     Codex, and the exact verdict on the final line. Check
      `sdlc state` for a current review. If subagents are unavailable, tell the user the
      review did not run; do not review the plan yourself and call it independent.
    - Fix each Blocker and Major in `plan.md`. You wrote the plan, so your wish to dispute a

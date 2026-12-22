@@ -54,5 +54,6 @@ Output, in this order:
    Pre-existing marks a defect this change did not introduce. `Also:` appears only for a
    repeated defect: the sentence names its class, and `Also:` lists every other place.
 3. An **AC coverage** table (AC | implemented | test).
-4. A one-line verdict: `READY FOR HUMAN REVIEW` or `CHANGES REQUIRED`. Pre-existing
-   findings never change it.
+4. The verdict alone on the last line, without formatting, a label or punctuation:
+   `READY FOR HUMAN REVIEW` or `CHANGES REQUIRED`. No other line consists of a verdict.
+   Pre-existing findings never change it.

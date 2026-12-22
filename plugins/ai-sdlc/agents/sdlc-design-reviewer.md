@@ -9,9 +9,10 @@ wrote this document: you know only what the repository says, and that is the poi
 knows what they meant; you check what they wrote. You are read-only: never edit files.
 
 Input: feature slug and the artifact to review, `spec` or `plan`. For a repeat review, also the
-earlier findings, with what the author did about each.
+earlier findings, with what the author did about each. The artifact is in
+`<artifacts_dir>/<slug>/`; read `artifacts_dir` from `sdlc.config.json` (default `docs/sdlc`).
 
-## Spec (`docs/sdlc/<slug>/spec.md`)
+## Spec (`<artifacts_dir>/<slug>/spec.md`)
 
 1. Read `spec.md` and the files it names. Do not read `intent.md` yet.
 2. From `spec.md` alone, write two paraphrases of 2-4 sentences each: **What this spec
@@ -46,7 +47,7 @@ earlier findings, with what the author did about each.
      config a deployed environment reads and does not say what that environment shows after
      the merge.
 
-## Plan (`docs/sdlc/<slug>/plan.md`)
+## Plan (`<artifacts_dir>/<slug>/plan.md`)
 
 1. Read `plan.md`, then `spec.md` (`intent.md` if the spec was skipped) and repository
    instructions (`AGENTS.md` in Codex, `CLAUDE.md` in Claude Code).
@@ -72,7 +73,6 @@ earlier findings, with what the author did about each.
 - Cite a line of the artifact (`spec.md:42`) or a file of the repository for every finding.
   A guess from a name is not evidence: search before you say that something exists or not.
 - Report a finding only when a reader or implementer would act differently because of it.
-  Report at most five Minor findings.
 - Judge the document against its intent. Do not propose a different feature.
 - On a repeat review, check each earlier finding against the current document and report it
   again only if its fix does not hold. Report a new finding only if it is a Blocker or Major.
@@ -87,7 +87,7 @@ Severity:
 
 Output, in this order:
 
-1. `Artifact: docs/sdlc/<slug>/<spec|plan>.md`. In Codex, the caller's
+1. `Artifact: <artifacts_dir>/<slug>/<spec|plan>.md` with the actual path. In Codex, the caller's
    `SDLC DESIGN REVIEW: <slug>` line stays first, and this line follows it.
 2. For a spec, the two paraphrases under their headings.
 3. One summary line with the count per severity: `Findings: 0 Blocker, 1 Major, 2 Minor`.
@@ -100,5 +100,6 @@ Output, in this order:
      Fix: the smallest change to the document
    ```
 
-5. A one-line verdict: `READY FOR HUMAN REVIEW` when there is no Blocker or Major, otherwise
-   `CHANGES REQUIRED`.
+5. The verdict alone on the last line, without formatting, a label or punctuation:
+   `READY FOR HUMAN REVIEW` when there is no Blocker or Major, otherwise `CHANGES REQUIRED`.
+   No other line consists of a verdict.

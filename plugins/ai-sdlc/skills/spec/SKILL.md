@@ -5,9 +5,9 @@ description: "SDLC stage 2 (Design) - turn an approved intent.md into docs/sdlc/
 
 # Stage 2 - Requirements and design
 
-In Codex, use the absolute path in `[SDLC CLI]` for `sdlc` and pass its `--session ID`
-to `new`, `state`, `status`, `features`, `verify` and `chat`. Without that context, report
-that automatic enforcement is unconfirmed. Never invent a session or approval.
+Use the absolute path in `[SDLC CLI]` for `sdlc` and pass its exact `--session ID` to each
+`sdlc` command you run. Without that context, report that automatic enforcement is
+unconfirmed. Never invent a session or approval.
 
 Input: the approved `intent.md` of the active feature. Output: `spec.md` from
 [template.md](template.md), ready for a human to approve.
@@ -63,7 +63,8 @@ against that, not before. No praise.
      subagent. In Codex, a fresh read-only subagent with the
      [design reviewer procedure](../../agents/sdlc-design-reviewer.md); its first output line
      must be `SDLC DESIGN REVIEW: <slug>`. Require `Artifact: <artifacts_dir>/<slug>/spec.md`
-     on line two with the actual path, without formatting, and the exact verdict on the final line. Check
+     with the actual path, without formatting, on line one in Claude Code and on line two in
+     Codex, and the exact verdict on the final line. Check
      `sdlc state` for a current review. If subagents are unavailable, tell the user the
      review did not run; do not review the spec yourself and call it independent.
    - Compare its paraphrase with what you and the user meant. Where it differs, the spec is
